@@ -10,6 +10,10 @@ export * from "./risk/margin.ts";
 export * from "./risk/limits.ts";
 
 export * from "./roles/events.ts";
+export * from "./roles/mandates.ts";
+export * from "./roles/benchmarks.ts";
+export * from "./market/window.ts";
+export * from "./round/resolveFund.ts";
 export * from "./blinding/curveOffset.ts";
 export * from "./auctions/clear.ts";
 

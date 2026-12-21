@@ -23,6 +23,7 @@ Ten weeks to a pilot is an estimate for one or two part-time developers. Each ph
 - [ ] Licensing check on FRED, S&P, and Cboe data before any built file is committed or published
 - [x] Analyst-panel statistics from pre-window data only (shift-invariant)
 - [ ] Decide on the 2020 window (see data/README.md)
+- [ ] Move the pipeline to FRED's official API with a free key: FRED's CDN now refuses the graph-download endpoint from cloud containers
 
 ## Phase 2: engine core
 
@@ -42,7 +43,9 @@ First pull request (formulas, all tested against the spec's worked examples):
 
 Second pull request (round resolution, built on the formulas):
 
-- [ ] Round resolution: drift positions, apply trades and costs, price the round, check margin at the worst point, execute forced sales, update return indices, apply drawdown stops and blow-ups
+- [x] Round resolution: drift positions, apply trades and costs, price the round, check pooled margin at the worst point of the daily path, execute forced sales, update return indices, apply drawdown stops and blow-ups with relaunch
+- [x] Role mandates and allocation checks (limits, repo, initial margin); role benchmarks
+- [x] Blinded market windows built from episode files
 - [ ] Bank AFS/HTM book accounting, deposit-run execution, final mark
 - [ ] Market agents and hidden house funds; the house dealer must be at least three bidders, since the 35% cap stops one bidder backstopping an auction
 - [ ] Full fund score assembly across rounds, including six-round sessions
