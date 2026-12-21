@@ -6,7 +6,7 @@ Ten weeks to a pilot is an estimate for one or two part-time developers. Each ph
 | --- | --- | --- | --- |
 | 0 | Repository setup | Done | First CI run passes |
 | 1 | Data pipeline | Built; equity source open | Every episode file passes the schema check |
-| 2 | Engine core | Started (scoring) | The spec's worked examples pass as unit tests |
+| 2 | Engine core | Built (4 PRs to merge); one follow-up open | The spec's worked examples pass as unit tests |
 | 3 | Calibration | Not started | No passive strategy in the top quartile; bid-to-cover 2.3 to 2.6; under 1 false flag per session |
 | 4 | Server | Not started | A full simulated session runs headless |
 | 5 | Clients | Not started | Each screen matches its mockup |
@@ -49,8 +49,12 @@ Second pull request (round resolution, built on the formulas):
 - [x] Bank AFS/HTM book accounting, deposit-run execution, final mark
 - [x] Market agents (five types, three house dealers) and hidden house funds (benchmark, trend, carry)
 - [x] Full score assembly across rounds for funds and team members, including six-round sessions, with a leaderboard that hides house funds
-- [ ] Surveillance monitors
-- [ ] Event log and replay
+- [x] Surveillance monitors: mirror pairs, auction clusters, copy timing (in person and remote), account integrity
+- [x] Event log, pure session reducer, deterministic round resolution, replay that recomputes every logged result, scores with forfeits and disqualification
+
+Open follow-up:
+
+- [ ] Auction awards into positions: add awarded 10s to members at the stop-out yield, and log auction bids and results as session events
 
 ## Phase 6: content and prep kit
 
