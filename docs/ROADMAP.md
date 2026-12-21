@@ -26,17 +26,26 @@ Ten weeks to a pilot is an estimate for one or two part-time developers. Each ph
 
 ## Phase 2: engine core
 
-- [x] Interval score, percentile ranks with averaged ties, round points, shrunk information ratio
-- [ ] Episode blinding: seeded hidden curve offset, logged and revealed at the end
-- [ ] Exact bond repricing with curve interpolation
-- [ ] S&P futures, steepener with carry, repo, initial margin
-- [ ] Trading cost with the VIX stress multiplier
-- [ ] Variation margin at the worst point, buffer, shortfall, forced sales
-- [ ] Drawdown stop on return indices; fund blow-up and relaunch
-- [ ] Bank AFS/HTM accounting and deposit runs; pension liability and funded status
-- [ ] Auction clearing (competitive, non-competitive, proration, 35% cap, tail impact)
-- [ ] Market agents and house funds with seeded draws
-- [ ] Full scoring: normalized excess with window-scaled tau, forecasts, penalties, tie-breaks
+First pull request (formulas, all tested against the spec's worked examples):
+
+- [x] Seeded random numbers for replayable draws
+- [x] Curve interpolation and level shift
+- [x] Exact semiannual bond pricing, duration, convexity, par-bond round return
+- [x] Cash, repo, S&P futures, steepener with carry, and the sleeve round return
+- [x] Trading cost with the VIX stress multiplier and forced-sale multiple
+- [x] Initial margin, variation margin, unencumbered buffer, shortfall penalty
+- [x] Drawdown stop, blow-up test, relaunch and re-tiering, fund-size draw
+- [x] Pension liability return and bank run probability
+- [x] Episode blinding offset draw
+- [x] Auction clearing: non-competitive first, single price, proration, 35% cap, tail, bid-to-cover, class shares
+- [x] Scoring pieces: interval score, percentile ranks, round points, IR*, window-scaled tau, forecast points, penalties, award tie-breaks
+
+Second pull request (round resolution, built on the formulas):
+
+- [ ] Round resolution: drift positions, apply trades and costs, price the round, check margin at the worst point, execute forced sales, update return indices, apply drawdown stops and blow-ups
+- [ ] Bank AFS/HTM book accounting, deposit-run execution, final mark
+- [ ] Market agents and hidden house funds; the house dealer must be at least three bidders, since the 35% cap stops one bidder backstopping an auction
+- [ ] Full fund score assembly across rounds, including six-round sessions
 - [ ] Surveillance monitors
 - [ ] Event log and replay
 

@@ -186,7 +186,7 @@ Agents are rules-driven: each is a short set of fixed rules plus a seeded random
 | Foreign private | Indirect | 6 | Bid more when the 10y is above its 1-year average | Falls when the dollar drops more than 3% in a round |
 | Domestic real money | Direct | 7 | Value buyers after selloffs | ×1.3 after a selloff of 40bp or more; quarter-end boost |
 | Hedge funds | Direct | 7 | Follow the trend | ×0.4 and 1–2bp wider when VIX > 35 |
-| House dealer | Dealer | 1 | Bids WI +1 to +3bp to absorb the remainder | Widens with VIX |
+| House dealer | Dealer | 3 | Bid WI +1 to +3bp to absorb the remainder; three bidders because the 35% cap binds each | Widen with VIX |
 
 Bid rules for agent $j$ of type $k$. Here $z_r$ is the market state: last round's 10y change, the 10y against its 1-year average, the 2s10s slope, VIX, and the dollar's change. $b_{k,r}$ is the scheduled bias for that episode's auction:
 
@@ -370,7 +370,7 @@ auction:
 
 agents:
   target_cover_multiple: 1.6
-  counts: { foreign_official: 4, foreign_private: 6, real_money: 7, hedge_fund: 7, house_dealer: 1 }
+  counts: { foreign_official: 4, foreign_private: 6, real_money: 7, hedge_fund: 7, house_dealer: 3 }
   seed: random                 # stored in the event log, never sent to clients
 
 blinding:

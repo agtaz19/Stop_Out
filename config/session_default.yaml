@@ -67,7 +67,7 @@ auction:
 
 agents:
   target_cover_multiple: 1.6
-  counts: { foreign_official: 4, foreign_private: 6, real_money: 7, hedge_fund: 7, house_dealer: 1 }
+  counts: { foreign_official: 4, foreign_private: 6, real_money: 7, hedge_fund: 7, house_dealer: 3 }
   seed: random                 # stored in the event log, never sent to clients
 
 surveillance:
