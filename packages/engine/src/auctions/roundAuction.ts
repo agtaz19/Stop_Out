@@ -10,18 +10,43 @@ import type { Tier } from "../risk/limits.ts";
 import type { SleeveState } from "../round/resolveFund.ts";
 import { type AuctionResult, type BidderClass, clearAuction, type CompetitiveBid } from "./clear.ts";
 
-/** Auction rules from config/session_default.yaml (auction block). */
-export const AUCTION_RULES = {
+export interface AuctionRules {
+  offeringShareOfAum: number;
+  offeringMinUsd: number;
+  awardCap: number;
+  dealerObligationBp: number;
+  nonCompetitiveMaxUsd: number;
+  /** Non-competitive bids together fill at most this share of the offering; matters in very large sessions. */
+  nonCompetitiveShareMax: number;
+  maxCompetitiveBids: number;
+  tailImpactKappa: number;
+  /** Scales every non-dealer agent's demand: below 1 makes auctions harder to clear, above 1 easier. */
+  agentDemandScale: number;
+  /** House dealer agents, who share the dealer obligation with large human funds. */
+  houseDealers: number;
+}
+
+/** Auction rules from config/session_default.yaml (auction block). A session plan may override them. */
+export const AUCTION_RULES: Readonly<AuctionRules> = {
   offeringShareOfAum: 0.2,
   offeringMinUsd: 500e6,
   awardCap: 0.35,
   dealerObligationBp: 3,
   nonCompetitiveMaxUsd: 10e6,
+  nonCompetitiveShareMax: 0.3,
   maxCompetitiveBids: 3,
   tailImpactKappa: 0.5,
-  /** House dealer agents, who share the dealer obligation with large human funds. */
+  agentDemandScale: 1,
   houseDealers: ARCHETYPES.houseDealer.count,
-} as const;
+};
+
+/** Agent archetypes with non-dealer demand scaled; the house dealers' backstop is unchanged. */
+export function scaledArchetypes(scale: number): typeof ARCHETYPES {
+  if (scale === 1) return ARCHETYPES;
+  return Object.fromEntries(
+    Object.entries(ARCHETYPES).map(([k, a]) => [k, k === "houseDealer" ? a : { ...a, demandMultiple: a.demandMultiple * scale }]),
+  ) as unknown as typeof ARCHETYPES;
+}
 
 /** Small funds bid through a dealer (indirect), mid funds directly, large funds as primary dealers. */
 export const classForTier = (tier: Tier): BidderClass => (tier === "small" ? "indirect" : tier === "mid" ? "direct" : "dealer");
@@ -176,7 +201,9 @@ export function runRoundAuction(input: RoundAuctionInput, rules = AUCTION_RULES)
     if (bid.mode === "noncompetitive") nonCompetitive.push({ bidder, size: bid.size });
     else for (const b of bid.bids) competitive.push({ bidder, bidderClass: classForTier(tier), yield: b.yield, size: b.size });
   }
-  competitive.push(...generateAgentBids(input.offering, input.whenIssued, input.agentState, input.rng));
+  competitive.push(
+    ...generateAgentBids(input.offering, input.whenIssued, input.agentState, input.rng, scaledArchetypes(rules.agentDemandScale)),
+  );
 
   const result = clearAuction({
     offering: input.offering,
@@ -185,6 +212,7 @@ export function runRoundAuction(input: RoundAuctionInput, rules = AUCTION_RULES)
     nonCompetitive,
     awardCap: rules.awardCap,
     nonCompetitiveMax: rules.nonCompetitiveMaxUsd,
+    nonCompetitiveShareMax: rules.nonCompetitiveShareMax,
   });
   const playerAwards: Record<string, number> = {};
   for (const { bid } of input.playerBids) {

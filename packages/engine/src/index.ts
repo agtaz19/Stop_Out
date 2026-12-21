@@ -30,3 +30,5 @@ export { percentileRanks } from "./scoring/percentileRanks.ts";
 export { roundPoints } from "./scoring/roundPoints.ts";
 export { shrunkInformationRatio } from "./scoring/shrunkInformationRatio.ts";
 export * from "./scoring/fundScore.ts";
+export * from "./scenario/synthetic.ts";
+export * from "./scenario/plan.ts";

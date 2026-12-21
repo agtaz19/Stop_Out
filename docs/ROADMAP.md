@@ -11,7 +11,7 @@ Ten weeks to a pilot is an estimate for one or two part-time developers. Each ph
 | 4 | Server | Not started | A full simulated session runs headless |
 | 5 | Clients | Not started | Each screen matches its mockup |
 | 6 | Prep kit and content templates | Not started | The glossary and worked examples are reviewed by a second person |
-| 7 | Testing | Not started | No dropped locks with 100 bots plus spectators |
+| 7 | Testing | Not started | No dropped locks with 1,000 bots plus spectators |
 | 8 | Data gathering (last) | Not started | All 9 game and 5 practice windows build with full coverage; every episode pack is reviewed by a second person; calibration checks rerun on real windows |
 | 9 | Pilot | Not started | One 5-person remote session and one 50+ in-person session with no forced restarts |
 
@@ -52,6 +52,13 @@ Second pull request (round resolution, built on the formulas):
 - [x] Event log, pure session reducer, deterministic round resolution, replay that recomputes every logged result, scores with forfeits and disqualification
 - [x] Auction rounds: bid rules by tier (non-competitive limit, three competitive bids, dealer obligation, limits checked as if fully filled), clearing with seeded agent bids, tail impact on the secondary 10y, awards landing in members' positions at the stop-out, the desk head's assignment, and replay of every clearing
 
+Session plans and scale (built on the engine core):
+
+- [x] Session plans: presets (Standard, Calm market, Stress, Auction focus, Teaching), user-defined parameters within bounds, locked rules, and per-round markets (curated episode, custom real dates, fictional, uploaded table) with per-round auction, bias, bank-run, cost, and blinding settings
+- [x] Fictional market generator (start curve, end shift by tenor, waypoints, pinned seeded noise, VIX and equity paths) and uploaded-path import, with realism warnings
+- [x] Plan validation (errors block, warnings inform), the standard plan from curated episodes, and the resolved plan written to the log so replay is exact
+- [x] 5 to 1,000 players: session-size check and an aggregate cap on non-competitive bids
+
 v1 simplifications to revisit in calibration: the tail impact persists for the whole round; an awarded bond's coupon equals the stop-out (bought at par); a bank's awards are booked AFS.
 
 ## Phase 3: calibration
@@ -59,12 +66,20 @@ v1 simplifications to revisit in calibration: the tail impact persists for the w
 - [ ] Synthetic window generator (seeded curve, VIX, and equity paths spanning calm, selloff, rally, and stress regimes) so calibration does not wait for real data
 - [ ] Simulation harness: bots for each role and strategy, full sessions run headless, and the calibration targets reported
 - [ ] Tune τ, $s_0$, κ, η, the agent parameters, and the monitor thresholds against the targets
+- [ ] Calibrate each preset, and scale the surveillance thresholds with the fund count so false flags stay under one per session at 1,000 players
+- [ ] Preflight simulation: run bots through a facilitator's plan before the event and report bid-to-cover, margin-call frequency, and passive-strategy rank
 
 ## Phase 4: server
 
 - [ ] Session server: event log persistence, phase timers, lock, resolution, reveal
 - [ ] Each auction round's agent market state built from the episode's analyst panel and tags
-- [ ] Proposed: custom windows and session parameter overrides (see README, Configuration)
+- [ ] Plan storage, round opening from the plan, CSV parsing for uploaded paths, and the preflight run
+- [ ] Moderator role (bulk roster approval, flag triage) and a reconnect-safe client protocol for 1,000 phones on venue Wi-Fi
+
+## Phase 5: clients
+
+- [ ] Facilitator plan editor: preset picker, parameter fields with bounds, per-round market builder with a live chart of fictional paths, and the plan check
+- [ ] Host view for large sessions: top 20 plus the return distribution
 
 ## Phase 6: prep kit and content templates
 
@@ -80,6 +95,7 @@ v1 simplifications to revisit in calibration: the tail impact persists for the w
 - [ ] Release values used in briefings (CPI, payrolls, auction results), checked against the original releases
 - [ ] Licensing check on FRED, S&P, and Cboe data before any built file is published or served
 - [ ] Decide on the 2020 window (see data/README.md)
+- [ ] Pipeline builds for custom real date ranges in a plan, with the same schema and coverage checks
 - [ ] Episode packs: human-written briefings, FOMC redlines, debrief cards, agent biases, auction rounds
 - [ ] Analyst toolkit: unblinded practice-window data, analyst-panel statistics, and the sandbox functions for backtesting
 - [ ] One-page release-reaction note per practice window for fundamental players

@@ -2,6 +2,7 @@ import { createRng } from "../core/rng.ts";
 import type { AgentMarketState } from "../agents/auctionAgents.ts";
 import type { AuctionResult } from "../auctions/clear.ts";
 import {
+  AUCTION_RULES,
   applyTailImpact,
   type Award,
   awardedSleeve,
@@ -19,6 +20,7 @@ import { type FundRoundResult, type FundState, NO_POSITIONS, resolveFundRound, t
 import type { PenaltyCounts } from "../scoring/fundScore.ts";
 import { intervalScore } from "../scoring/intervalScore.ts";
 import { type EntrantScore, type RoundEntry, scoreSession } from "../scoring/session.ts";
+import { type ResolvedPlan, roundAuctionRules, roundCosts } from "../scenario/plan.ts";
 import type { Flag } from "../surveillance/monitors.ts";
 
 // --- Events -----------------------------------------------------------------
@@ -32,7 +34,14 @@ interface Base {
 
 export type SessionEvent = Base &
   (
-    | { type: "session.created"; seed: string; rounds: number; format: "in_person" | "remote" | "hybrid" }
+    | {
+        type: "session.created";
+        seed: string;
+        rounds: number;
+        format: "in_person" | "remote" | "hybrid";
+        /** The facilitator's resolved plan; without one, the defaults apply. */
+        plan?: ResolvedPlan;
+      }
     | { type: "fund.registered"; fundId: string; role: Role; tier: Tier; capital: number; memberIds: string[]; visible: boolean }
     | {
         type: "round.opened";
@@ -133,6 +142,7 @@ export interface SessionState {
   seed: string;
   rounds: number;
   format: "in_person" | "remote" | "hybrid";
+  plan: ResolvedPlan | null;
   funds: Record<string, FundRecord>;
   open: OpenRound | null;
   /** Score inputs per resolved round, one entry per fund. */
@@ -146,6 +156,7 @@ export const emptySession = (): SessionState => ({
   seed: "",
   rounds: 8,
   format: "in_person",
+  plan: null,
   funds: {},
   open: null,
   history: [],
@@ -163,6 +174,7 @@ export function reduce(prev: SessionState, e: SessionEvent): SessionState {
       s.seed = e.seed;
       s.rounds = e.rounds;
       s.format = e.format;
+      s.plan = e.plan ?? null;
       break;
     case "fund.registered": {
       const each = e.capital / e.memberIds.length;
@@ -267,7 +279,7 @@ export function clearRoundAuction(state: SessionState, window: MarketWindow): Ex
     playerBids,
     agentState: a.agentState,
     rng: createRng(`${state.seed}:round-${open.round}:auction`),
-  });
+  }, state.plan ? roundAuctionRules(state.plan, open.round) : AUCTION_RULES);
   const stopOut = Number.isNaN(run.result.stopOut) ? whenIssued : run.result.stopOut;
   return { type: "auction.cleared", round: open.round, whenIssued, stopOut, result: run.result, playerAwards: run.playerAwards, tailImpactBp: run.tailImpactBp };
 }
@@ -288,6 +300,7 @@ export function resolveLockedRound(state: SessionState, window: MarketWindow): E
   const marketYield = windowStart(win).curve["10y"];
   const tenYearOutcomeBp = windowEnd(win).curve["10y"] / 1e-4;
   const results: Record<string, ResolvedFund> = {};
+  const params = state.plan ? { params: roundCosts(state.plan, open.round) } : {};
 
   for (const [fundId, rec] of Object.entries(state.funds)) {
     const sleeves = Object.values(rec.sleeves);
@@ -307,6 +320,7 @@ export function resolveLockedRound(state: SessionState, window: MarketWindow): E
         fund: rec.fund,
         members,
         window: win,
+        ...params,
         bank: {
           tag: open.tags[fundId] ?? "afs",
           book: rec.book,
@@ -318,7 +332,7 @@ export function resolveLockedRound(state: SessionState, window: MarketWindow): E
       r = bank;
       book = bank.bank.book;
     } else {
-      r = resolveFundRound({ fund: rec.fund, members, window: win });
+      r = resolveFundRound({ fund: rec.fund, members, window: win, ...params });
     }
     const f = open.forecasts[fundId];
     results[fundId] = {

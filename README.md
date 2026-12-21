@@ -1,6 +1,6 @@
 # Stop-Out
 
-A facilitator-led Treasury and equity trading game for 5 to 100 players, run in person or remotely around one shared host monitor. Players join as a team or solo and are assigned a fund of $10M, $100M, or $500M. A team splits its fund among its members; a solo player runs the whole fund. Funds trade eight historical market episodes with the dates hidden, against hidden, rules-driven market agents. Funds are scored on risk-adjusted excess return against their mandate and on how well calibrated their yield forecasts are.
+A facilitator-led Treasury and equity trading game for 5 to 1,000 players, run in person or remotely around one shared host monitor. Players join as a team or solo and are assigned a small, mid, or large fund ($5M to $1B). A team splits its fund among its members; a solo player runs the whole fund. Before the event, the facilitator plans every round from curated historical episodes, custom real dates, or fictional markets, starting from a preset and adjusting its parameters. Funds trade against hidden, rules-driven market agents, with real dates hidden. Funds are scored on risk-adjusted excess return against their mandate and on how well calibrated their yield forecasts are.
 
 **Status:** phases 0 to 2 of 0 to 9 are done; data gathering is the last build phase (see [docs/ROADMAP.md](docs/ROADMAP.md)). The repository, CI, episode data pipeline, and game engine core are built: pricing, margin, role events, auctions, market agents, house funds, scoring, surveillance, and an event log with replay. The server and clients come next. The full game design is in the shared design spec: [Stop-Out: Game Design Spec](https://claude.ai/artifact/2QjkGqc7zLxyutMdHuRNLQ), with engine mechanics in its [Engine spec tab](https://claude.ai/artifact/2QjkGqc7zLxyutMdHuRNLQ#2ae9412c-4394). Screen mockups are in [Stop-Out Screen Mockups](https://claude.ai/artifact/2TAvXw4j64N63stD9ECHpz). Both are private until shared by their owner; see [docs/README.md](docs/README.md).
 
@@ -38,14 +38,14 @@ Built files land in `data/episodes/` and are not committed until the data licens
 
 | Item | Default |
 | --- | --- |
-| Players | 5 to 100 |
+| Players | 5 to 1,000 |
 | Entry | Team of 2 to 5 players, or solo |
-| Fund sizes | Small $10M, Mid $100M, Large $500M (drawn by the server) |
+| Fund sizes | Small $5–25M, Mid $50–150M, Large $250M–$1B (drawn by the server) |
 | Desk roles | Macro fund, Bank treasury, Pension (LDI), Balanced 60/40 |
-| Rounds | 8 (6 for groups under 13), drawn from 9 historical episodes, dates hidden |
+| Rounds | Set by the facilitator's plan, 3 to 12. The standard plan is 8 (6 for groups under 13) drawn from 9 curated episodes, dates hidden |
 | Round length | About 7 minutes in person, about 8 minutes remote |
 | Formats | In person, remote, or hybrid, all around one shared host monitor |
-| Market agents | About 25 hidden, rules-driven auction bidders, plus hidden house funds |
+| Market agents | About 27 hidden, rules-driven auction bidders, plus hidden house funds |
 
 ### Session formats
 
@@ -64,10 +64,24 @@ Built files land in `data/episodes/` and are not committed until the data licens
 | 5–12 | 3–8, mostly solo | 6 | Macro fund, Balanced 60/40 | Added until there are 8 funds, hidden | 2 |
 | 13–40 | 6–15 | 8 | 3–4 | Added until there are 8 funds, hidden | 3 |
 | 41–100 | 12–30 | 8 | All 4 | 3, hidden | 3 |
+| 101–300 | 30–100 | 8 | All 4 | 3, hidden | 3 |
+| 301–1,000 | 100–350 | 8 | All 4 | 3, hidden | 3 |
+
+Round and auction counts are the standard plan's; a custom plan sets its own.
+
+**Above 100 players** the game is the same, but running it changes:
+
+- **Shared monitor:** in person, a projector in one room. Remote sessions this large need a webinar or livestream (Zoom Webinar, a YouTube or Twitch stream, or a Discord Stage) rather than a meeting; the spectator link carries the host view either way.
+- **Host view:** shows the top 20 and the distribution of returns; each phone shows its own fund's rank and percentile.
+- **Facilitation:** a lead facilitator plus moderators. Moderators approve the roster in bulk and triage the flag queue; only the lead can sanction or confirm awards.
+- **Joining:** self-registration with the room code. Above 100 players the roster is approved in bulk with spot checks.
+- **Venue network:** 1,000 phones can saturate venue Wi-Fi. The player client is kept small and resumes after a dropped connection; only the server's clock decides what made the lock.
+- **Auctions:** non-competitive bids together fill at most 30% of the offering, prorated, so competitive bids still set the price.
+- **Surveillance:** pairwise monitors compare every pair of funds, so chance matches grow with the square of the fund count. Thresholds are calibrated to keep false flags under one per session at 1,000 players.
 
 ### Round loop
 
-1. **Briefing (60s):** the real release (FOMC redline, CPI table, payrolls, auction results), ending with 15 seconds in which every player privately submits their own 10y forecast.
+1. **Briefing (60s):** the round's release (FOMC redline, CPI table, payrolls, auction results; the facilitator writes it for custom and fictional rounds), ending with 15 seconds in which every player privately submits their own 10y forecast.
 2. **Desk huddle (60s):** teams discuss and solo players plan. On a team, the desk head (a role that rotates each round) may move up to 20% of fund capital between members. In auction rounds, a 60-second sealed bidding window follows, and the results are shown before trading opens.
 3. **Trading window (120s):** each player sets weights for their capital. Positions are hidden from other funds.
 4. **Forecast (30s):** the desk head submits the fund's 80% interval for the 10y yield, after the team has seen every member's locked forecast and their median. Solo players submit their own.
@@ -75,6 +89,21 @@ Built files land in `data/episodes/` and are not committed until the data licens
 6. **Debrief (90s):** aggregate positioning is shown first, then the debrief card; the facilitator leads the discussion.
 
 ---
+
+## Session plans
+
+The facilitator sets up every round before the event, then runs it. A plan has three layers:
+
+1. **Preset:** a named starting point for the parameters: Standard, Calm market, Stress, Auction focus, or Teaching.
+2. **User-defined parameters:** any value the preset sets can be changed within bounds: trading costs and liquidity, repo spreads, auction size and difficulty, the tail impact κ, tier and role mixes, fund size bands, house funds, leaderboard rounds, timers, and surveillance thresholds.
+3. **Rounds:** each round has its own market and settings:
+   - **Market:** a curated episode (with a written briefing pack), custom real dates (built by the data pipeline), a fictional market, or an uploaded path (CSV of daily yields, VIX, and equity).
+   - **Fictional markets** are generated from the facilitator's inputs: the starting curve, the shift by tenor at the end, optional waypoints along the way, daily noise, the VIX start, peak, and end, and the equity path. The start and end are hit exactly; noise is seeded, so the window is the same every time.
+   - **Settings:** whether the round has an auction (with its own offering, demand, and κ), agent bias tags, a forced bank run, trading-cost overrides, whether real data is blinded, and the facilitator's own briefing.
+
+Some rules are locked so scores stay comparable across sessions and the prep kit's worked examples stay true: the score weights and every penalty, the drawdown stop and blow-up rules, initial margin, role mandates and τ, team size, and the 5 to 1,000 player range.
+
+Before the event, the plan is checked. Errors block it: values out of bounds, mixes that do not add to 100%, a missing episode, real dates overlapping a reserved practice window, or an unusable fictional spec. Warnings are shown and may be accepted: custom parameters outside the calibrated presets, a round with no written briefing, thin auction demand, real data shown unblinded, and fictional paths unlike any real market (40bp daily moves in the 10y, for example). The resolved plan is written into the session's first logged event, so replay and the export show exactly what was run.
 
 ## Funds and capital
 
@@ -264,7 +293,7 @@ The risk vector is DV01 by tenor and equity exposure, measured per $100M of capi
 - **Event log:** every join, allocation, bid (human and agent), forecast, lock, flag, and sanction is appended to SQLite. Scores and flags are pure functions of the log, so any disputed result can be recomputed exactly.
 - **Clients:** player (phone), host (shared monitor), spectator (read-only copy of the host view for remote viewers), and facilitator. They are built with Vite and plain CSS design tokens, and charts are hand-built SVG. No UI component kit.
 - **Data:** a build-time Python script pulls FRED series into `data/episodes/*.json`. Nothing calls an external API during a session.
-- **Hosting:** one small instance in a region near the players. Players join through a QR code or a 6-character room code.
+- **Hosting:** one instance in a region near the players; 1,000 players and their spectators fit in one process (2 vCPU and 4GB of memory as a starting point, confirmed by the phase 7 load test). Players join through a QR code or a 6-character room code.
 
 ### FRED series
 
@@ -410,8 +439,8 @@ The values for τ, $s_0$, κ, η, the agent parameters, and the surveillance thr
 
 | Phase | Scope |
 | --- | --- |
-| v1 | Blind historical mode; in-person, remote, and hybrid; team (2–5) or solo entry; 3 fund tiers; 4 roles; auctions with agents; hidden house funds; scoring; 4 monitors; desk prep kit; CSV export |
-| v2 | Round 0 practice round, mid-window headline interrupts, season table across sessions, scenario editor |
+| v1 | 5 to 1,000 players; session plans (presets, user-defined parameters, and per-round markets: curated, custom real dates, fictional, or uploaded); in-person, remote, and hybrid; team (2–5) or solo entry; 3 fund tiers; 4 roles; auctions with agents; hidden house funds; scoring; 4 monitors; desk prep kit; CSV export |
+| v2 | Round 0 practice round, mid-window headline interrupts, season table across sessions |
 | v3 | Sandbox mode with an FOMC team and a factor-model market |
 
 ## Engine mechanics (summary)
@@ -480,7 +509,7 @@ These are deferred but required:
 - Episode packs for all 9 episodes: confirmed dates and values, human-written briefings and debrief cards, FOMC redlines, scheduled agent biases, and auction rounds.
 - An equity data source for 1994, 2008, and 2013, and a licensing check on FRED and S&P data (the last phase; see docs/ROADMAP.md).
 - Calibration of τ, $s_0$, κ, η, the agent parameters, and the monitor thresholds.
-- A load test at 100 players plus spectators, a 5–10 person pilot, and a hosting choice.
+- A load test at 1,000 players plus spectators, a 5–10 person pilot, and a hosting choice.
 - The desk prep kit (glossary, seven worked examples including how to avoid penalties, and the offline sandbox), sent to players at least a week before the session. Its practice windows (Jun–Dec 2004, Aug 2011, Nov 2016, Q4 2018, Q1 2021) are permanently reserved and never used as game episodes.
 
 ## License

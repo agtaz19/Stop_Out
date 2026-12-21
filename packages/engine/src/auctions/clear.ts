@@ -23,6 +23,8 @@ export interface AuctionInput {
   /** No bidder is awarded more than this share of the offering. */
   awardCap?: number;
   nonCompetitiveMax?: number;
+  /** Non-competitive bids together fill at most this share of the offering, prorated (default: no cap). */
+  nonCompetitiveShareMax?: number;
 }
 
 export interface AuctionResult {
@@ -41,7 +43,8 @@ const LEVEL_EPS = 1e-9;
 
 /**
  * Single-price Treasury auction (spec: Treasury auctions). Non-competitive
- * bids fill first, in full up to the $10M limit. Competitive bids then fill
+ * bids fill first, in full up to the $10M limit, prorated if together they
+ * pass their share cap. Competitive bids then fill
  * from the lowest yield up; everyone pays the stop-out, bids at the stop-out
  * are prorated, and no bidder receives more than the award cap.
  */
@@ -63,7 +66,8 @@ export function clearAuction(input: AuctionInput): AuctionResult {
   const nc = input.nonCompetitive.map((b) => ({ ...b, size: Math.min(Math.max(0, b.size), ncMax) }));
   const ncTotal = nc.reduce((s, b) => s + b.size, 0);
   tendered += ncTotal;
-  const ncScale = ncTotal > remaining ? remaining / ncTotal : 1;
+  const ncRoom = Math.min(remaining, (input.nonCompetitiveShareMax ?? 1) * input.offering);
+  const ncScale = ncTotal > ncRoom ? ncRoom / ncTotal : 1;
   for (const b of nc) {
     const amount = Math.min(b.size * ncScale, capLeft(b.bidder));
     give(b.bidder, "nonCompetitive", amount);
