@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "Pure game logic for Stop-Out: pricing, costs, margin, auctions, agents, scoring, surveillance",
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"

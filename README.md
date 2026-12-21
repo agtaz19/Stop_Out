@@ -478,10 +478,14 @@ Each fund gets a card at assignment with five parts: its fund details (filled in
 These are deferred but required:
 
 - Episode packs for all 9 episodes: confirmed dates and values, human-written briefings and debrief cards, FOMC redlines, scheduled agent biases, and auction rounds.
-- An equity data source for 1994 and 2008, and a licensing check on FRED and S&P data.
+- An equity data source for 1994, 2008, and 2013, and a licensing check on FRED and S&P data (the last phase; see docs/ROADMAP.md).
 - Calibration of τ, $s_0$, κ, η, the agent parameters, and the monitor thresholds.
 - A load test at 100 players plus spectators, a 5–10 person pilot, and a hosting choice.
 - The desk prep kit (glossary, seven worked examples including how to avoid penalties, and the offline sandbox), sent to players at least a week before the session. Its practice windows (Jun–Dec 2004, Aug 2011, Nov 2016, Q4 2018, Q1 2021) are permanently reserved and never used as game episodes.
+
+## License
+
+The code is released under the [MIT License](LICENSE). The license covers this repository's code and text only. Market data built by the pipeline (Treasury yields, the S&P 500, the VIX) stays under its providers' terms and is not committed.
 
 ## Content rules
 

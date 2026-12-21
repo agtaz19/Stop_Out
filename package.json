@@ -2,6 +2,7 @@
   "name": "stop-out",
   "private": true,
   "description": "Stop-Out: a facilitator-led Treasury and equity trading game",
+  "license": "MIT",
   "packageManager": "pnpm@10.28.0",
   "engines": {
     "node": ">=22"
