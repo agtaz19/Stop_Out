@@ -171,6 +171,8 @@ Three rounds (two under 13 players) include a 10y auction: a 60-second sealed bi
 - Non-competitive bids fill first. Competitive bids fill from the lowest yield up; everyone pays the stop-out, and bids at the stop-out are prorated.
 - No bidder is awarded more than 35% of the offering.
 - The secondary 10y moves by $\kappa \times \text{tail}$, with $\kappa = 0.5$.
+- Awarded bonds land in the fund before trading opens, bought at par at the stop-out and valued at the secondary 10y. Because the secondary moves only half the tail, a tailed auction gives winners an immediate gain. Kept bonds carry no trading cost; selling them costs the usual spread and impact.
+- The desk head assigns the fund's award across members; without an assignment it is split pro rata by capital. An assignment that breaks a member's limits is rejected.
 
 The host shows only the aggregate results a real auction release shows: high yield, WI, tail, bid-to-cover, allotted at high, and the dealer, direct, indirect, and non-competitive shares.
 
@@ -288,10 +290,15 @@ stop_out/
 │   └── episodes/              # built locally, not committed
 ├── packages/
 │   └── engine/                # pure game logic (TypeScript)
+│       ├── src/pricing/       # exact repricing, instrument returns, trading costs
+│       ├── src/risk/          # margin, drawdown stop, blow-up and relaunch
+│       ├── src/roles/         # mandates, benchmarks, pension and bank events
+│       ├── src/round/         # round resolution for funds and banks
+│       ├── src/auctions/      # bid rules, clearing, tail impact, awards
+│       ├── src/agents/        # market agents and hidden house funds
 │       ├── src/scoring/       # interval score, percentile ranks, round points, IR*
-│       ├── src/pricing/       # planned: exact repricing, costs, margin
-│       ├── src/auctions/      # planned: clearing and market agents
-│       ├── src/surveillance/  # planned: the four monitors
+│       ├── src/surveillance/  # the four monitors
+│       ├── src/session/       # event log, reducer, replay
 │       └── test/
 ├── apps/                      # planned: server, player, host, spectator, facilitator
 ├── prep/                      # planned: desk prep kit and offline sandbox

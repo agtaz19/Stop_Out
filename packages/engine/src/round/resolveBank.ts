@@ -16,6 +16,7 @@ import {
 } from "../roles/bankBook.ts";
 import { bankRunProbability } from "../roles/events.ts";
 import { MANDATES } from "../roles/mandates.ts";
+import { awardedSleeve } from "../auctions/roundAuction.ts";
 import { BLOW_UP_PENALTY, isBlowUp, relaunch } from "../risk/limits.ts";
 import { normalizedExcess } from "../scoring/fundScore.ts";
 import {
@@ -70,7 +71,8 @@ function addCash(s: SleeveState, amount: number): SleeveState {
  *
  * In an HTM round, each member's bond increases become HTM lots, funded from
  * that member's cash, and the member's AFS bonds stay where they were. The
- * AFS sleeves then resolve as a normal round. The book accrues, ages, and
+ * AFS sleeves then resolve as a normal round. Auction awards land first and
+ * are booked AFS; a bank that wants them in HTM cannot move them in v1. The book accrues, ages, and
  * repays matured lots; a deposit run is drawn from the hidden loss; and in
  * the final round the whole book is marked to market. The fund is scored on
  * book return: AFS at market, HTM at cost, plus realized gains and losses.
@@ -89,10 +91,16 @@ export function resolveBankRound(input: BankRoundInput): BankRoundResult {
   const sleevesStart = input.members.reduce((s, m) => s + m.sleeve.capital, 0);
   const totalStart = sleevesStart + bookStart;
 
+  // 0. Auction awards land in the sleeves at the stop-out; their entry gain is
+  // part of the round's return because totalStart is measured before them.
+  const landed = input.members.map(({ sleeve, target, award }) =>
+    award ? { sleeve: awardedSleeve(sleeve, award, start.curve["10y"]).sleeve, target } : { sleeve, target },
+  );
+
   // 1. Route this round's bond increases into HTM lots when tagged.
   const purchases: Partial<Record<BondTenor, number>> = {};
   let purchaseCost = 0;
-  const members = input.members.map(({ sleeve, target }) => {
+  const members = landed.map(({ sleeve, target }) => {
     if (tag === "afs") return { sleeve, target };
     let bought = 0;
     const afsTarget: SleeveWeights = { ...target };

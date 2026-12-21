@@ -16,6 +16,7 @@ import {
 } from "../risk/limits.ts";
 import { assessMarginCall, bufferUsd, initialMarginUsd, variationMarginUsd } from "../risk/margin.ts";
 import { normalizedExcess } from "../scoring/fundScore.ts";
+import { type Award, awardedSleeve } from "../auctions/roundAuction.ts";
 
 export type Instrument = keyof SleeveWeights;
 const INSTRUMENTS: readonly Instrument[] = ["w2", "w10", "w30", "equityFutures", "steepener"];
@@ -66,7 +67,12 @@ export interface FundState {
 
 export interface FundRoundInput {
   fund: FundState;
-  members: ReadonlyArray<{ sleeve: SleeveState; target: SleeveWeights }>;
+  /**
+   * `award` is the member's share of 10s won at this round's auction. It lands
+   * before trading opens, so `target` is measured against capital that
+   * already includes the award's entry gain.
+   */
+  members: ReadonlyArray<{ sleeve: SleeveState; target: SleeveWeights; award?: Award }>;
   window: MarketWindow;
   params?: EngineParams;
 }
@@ -91,6 +97,8 @@ export interface MemberRoundResult {
   appliedWeights: SleeveWeights;
   tradingCostUsd: number;
   forcedSaleCostUsd: number;
+  /** Market value of awarded bonds over their par cost when trading opens. */
+  awardGainUsd: number;
   components: SleeveRoundResult["components"];
   drawdownStop: boolean;
   next: SleeveState;
@@ -146,6 +154,7 @@ function pnlOnDay(w: SleeveWeights, K: number, win: MarketWindow, day: MarketDay
  * Resolve one fund's round (spec: Engine spec, Instrument returns; Margin
  * calls and stop-outs; Fund blow-up and relaunch):
  *
+ * 0. Land auction awards at the stop-out, valued at the secondary 10y.
  * 1. Apply each member's target (halved after a drawdown stop) and charge
  *    trading costs on the change from drifted weights.
  * 2. Mark every day of the window; take the fund's worst variation margin,
@@ -171,7 +180,9 @@ export function resolveFundRound(input: FundRoundInput): FundRoundResult {
   if (input.members.length === 0) throw new Error(`${input.fund.fundId}: a fund needs at least one member`);
 
   // 1. Applied weights and trading costs.
-  const members = input.members.map(({ sleeve, target }) => {
+  const members = input.members.map(({ sleeve: original, target, award }) => {
+    const entry = award ? awardedSleeve(original, award, start.curve["10y"]) : { sleeve: original, gainUsd: 0 };
+    const sleeve = entry.sleeve;
     const applied = sleeve.halfCapital ? scale(target, 0.5) : target;
     const K = sleeve.capital;
     const tradingCost = INSTRUMENTS.reduce(
@@ -188,7 +199,7 @@ export function resolveFundRound(input: FundRoundInput): FundRoundResult {
     );
     const cash = 1 - applied.w2 - applied.w10 - applied.w30;
     const im = initialMarginUsd(applied.equityFutures * K, steepenerLegNotionals(applied.steepener, K, start.curve));
-    return { sleeve, applied, K, tradingCost, cash, im };
+    return { original, sleeve, applied, K, tradingCost, cash, im, awardGain: entry.gainUsd };
   });
 
   // 2. Pooled margin at the worst point of the path.
@@ -283,7 +294,9 @@ export function resolveFundRound(input: FundRoundInput): FundRoundResult {
     }
 
     const capitalEnd = m.K * (1 + total);
-    const index = m.sleeve.index * (1 + total);
+    // The member's return counts the award's entry gain: it runs from capital before the award.
+    const memberReturn = capitalEnd / m.original.capital - 1;
+    const index = m.sleeve.index * (1 + memberReturn);
     const peak = Math.max(m.sleeve.peak, index);
     const stop = hitsDrawdownStop(peak, index);
 
@@ -303,18 +316,19 @@ export function resolveFundRound(input: FundRoundInput): FundRoundResult {
 
     return {
       memberId: m.sleeve.memberId,
-      return: total,
+      return: memberReturn,
       capitalEnd,
       appliedWeights: m.applied,
       tradingCostUsd: m.tradingCost,
       forcedSaleCostUsd: forcedCost,
+      awardGainUsd: m.awardGain,
       components: base.components,
       drawdownStop: stop,
       next: { memberId: m.sleeve.memberId, capital: capitalEnd, weights: drifted, index, peak, halfCapital: stop },
     };
   });
 
-  const capitalStart = members.reduce((s, m) => s + m.K, 0);
+  const capitalStart = members.reduce((s, m) => s + m.original.capital, 0);
   const capitalEnd = results.reduce((s, r) => s + r.capitalEnd, 0);
   const fundReturn = capitalEnd / capitalStart - 1;
   const fundIndex = input.fund.index * (1 + fundReturn);

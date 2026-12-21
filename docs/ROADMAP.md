@@ -51,10 +51,11 @@ Second pull request (round resolution, built on the formulas):
 - [x] Full score assembly across rounds for funds and team members, including six-round sessions, with a leaderboard that hides house funds
 - [x] Surveillance monitors: mirror pairs, auction clusters, copy timing (in person and remote), account integrity
 - [x] Event log, pure session reducer, deterministic round resolution, replay that recomputes every logged result, scores with forfeits and disqualification
+- [x] Auction rounds: bid rules by tier (non-competitive limit, three competitive bids, dealer obligation, limits checked as if fully filled), clearing with seeded agent bids, tail impact on the secondary 10y, awards landing in members' positions at the stop-out, the desk head's assignment, and replay of every clearing
 
-Open follow-up:
+v1 simplifications to revisit in calibration: the tail impact persists for the whole round; an awarded bond's coupon equals the stop-out (bought at par); a bank's awards are booked AFS.
 
-- [ ] Auction awards into positions: add awarded 10s to members at the stop-out yield, and log auction bids and results as session events
+Left for phase 4: the server builds each auction round's agent market state from the episode's analyst panel and tags.
 
 ## Phase 6: content and prep kit
 

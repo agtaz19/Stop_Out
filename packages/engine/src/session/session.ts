@@ -1,5 +1,15 @@
 import { createRng } from "../core/rng.ts";
-import { type MarketWindow, windowEnd } from "../market/window.ts";
+import type { AgentMarketState } from "../agents/auctionAgents.ts";
+import type { AuctionResult } from "../auctions/clear.ts";
+import {
+  applyTailImpact,
+  type Award,
+  awardedSleeve,
+  type PlayerAuctionBid,
+  proRataAssignment,
+  runRoundAuction,
+} from "../auctions/roundAuction.ts";
+import { type MarketWindow, windowEnd, windowStart } from "../market/window.ts";
 import type { SleeveWeights } from "../pricing/instruments.ts";
 import type { HtmLot } from "../roles/bankBook.ts";
 import type { Role } from "../roles/mandates.ts";
@@ -24,7 +34,29 @@ export type SessionEvent = Base &
   (
     | { type: "session.created"; seed: string; rounds: number; format: "in_person" | "remote" | "hybrid" }
     | { type: "fund.registered"; fundId: string; role: Role; tier: Tier; capital: number; memberIds: string[]; visible: boolean }
-    | { type: "round.opened"; round: number; episodeId: string; offsetBp: number; finalRound: boolean; runCertain: boolean }
+    | {
+        type: "round.opened";
+        round: number;
+        episodeId: string;
+        offsetBp: number;
+        finalRound: boolean;
+        runCertain: boolean;
+        /** Present in auction rounds: the offering and the market state the agents bid on. */
+        auction?: { offering: number; agentState: AgentMarketState };
+      }
+    | { type: "auction.bid.submitted"; round: number; bid: PlayerAuctionBid }
+    | {
+        type: "auction.cleared";
+        round: number;
+        whenIssued: number;
+        /** Price of every award, as a yield: the stop-out, or WI if non-competitive bids took the whole offering. */
+        stopOut: number;
+        /** The full clearing, agent awards included, for the facilitator's export. */
+        result: AuctionResult;
+        playerAwards: Record<string, number>;
+        tailImpactBp: number;
+      }
+    | { type: "auction.assigned"; round: number; fundId: string; byMember: Record<string, number> }
     | { type: "allocation.submitted"; round: number; fundId: string; memberId: string; weights: SleeveWeights }
     | { type: "bank.tagged"; round: number; fundId: string; tag: "afs" | "htm" }
     | { type: "forecast.submitted"; round: number; fundId: string; memberId: string | null; lower: number; upper: number }
@@ -75,6 +107,15 @@ export interface FundRecord {
   book: HtmLot[];
 }
 
+export interface OpenAuction {
+  offering: number;
+  agentState: AgentMarketState;
+  bids: Record<string, PlayerAuctionBid>;
+  cleared: { stopOut: number; tailImpactBp: number; awards: Record<string, number> } | null;
+  /** The desk head's split of each fund's award across members; pro rata by capital when absent. */
+  assignments: Record<string, Record<string, number>>;
+}
+
 export interface OpenRound {
   round: number;
   episodeId: string;
@@ -85,6 +126,7 @@ export interface OpenRound {
   allocations: Record<string, Record<string, SleeveWeights>>;
   tags: Record<string, "afs" | "htm">;
   forecasts: Record<string, { lower: number; upper: number }>;
+  auction: OpenAuction | null;
 }
 
 export interface SessionState {
@@ -138,8 +180,29 @@ export function reduce(prev: SessionState, e: SessionEvent): SessionState {
       s.open = {
         round: e.round, episodeId: e.episodeId, offsetBp: e.offsetBp, finalRound: e.finalRound, runCertain: e.runCertain,
         locked: false, allocations: {}, tags: {}, forecasts: {},
+        auction: e.auction ? { ...e.auction, bids: {}, cleared: null, assignments: {} } : null,
       };
       break;
+    case "auction.bid.submitted": {
+      const a = s.open?.round === e.round && !s.open.locked ? s.open.auction : null;
+      if (a && !a.cleared) a.bids[e.bid.fundId] = e.bid; // bids after the clearing are ignored
+      break;
+    }
+    case "auction.cleared": {
+      const a = s.open?.round === e.round ? s.open.auction : null;
+      if (a && !a.cleared) a.cleared = { stopOut: e.stopOut, tailImpactBp: e.tailImpactBp, awards: e.playerAwards };
+      break;
+    }
+    case "auction.assigned": {
+      const a = s.open?.round === e.round && !s.open.locked ? s.open.auction : null;
+      const award = a?.cleared?.awards[e.fundId] ?? 0;
+      const members = s.funds[e.fundId]?.sleeves ?? {};
+      const sum = Object.values(e.byMember).reduce((x, y) => x + y, 0);
+      const valid =
+        award > 0 && Math.abs(sum - award) <= 1 && Object.entries(e.byMember).every(([id, x]) => id in members && x >= 0);
+      if (a && valid) a.assignments[e.fundId] = e.byMember; // an invalid split leaves the pro-rata default
+      break;
+    }
     case "allocation.submitted":
     case "bank.tagged":
     case "forecast.submitted": {
@@ -185,29 +248,65 @@ export function reduce(prev: SessionState, e: SessionEvent): SessionState {
 }
 
 /**
+ * Clear the open round's auction: player bids with the seeded agent bids,
+ * at a when-issued yield equal to the 10y where the window starts. Pure in
+ * (state, window), so a replay reproduces it.
+ */
+export function clearRoundAuction(state: SessionState, window: MarketWindow): Extract<NewEvent, { type: "auction.cleared" }> {
+  const open = state.open;
+  const a = open?.auction;
+  if (!open || !a) throw new Error("no auction is open this round");
+  const whenIssued = windowStart(window).curve["10y"];
+  const playerBids = Object.values(a.bids).flatMap((bid) => {
+    const rec = state.funds[bid.fundId];
+    return rec ? [{ tier: rec.fund.tier, bid }] : [];
+  });
+  const run = runRoundAuction({
+    offering: a.offering,
+    whenIssued,
+    playerBids,
+    agentState: a.agentState,
+    rng: createRng(`${state.seed}:round-${open.round}:auction`),
+  });
+  const stopOut = Number.isNaN(run.result.stopOut) ? whenIssued : run.result.stopOut;
+  return { type: "auction.cleared", round: open.round, whenIssued, stopOut, result: run.result, playerAwards: run.playerAwards, tailImpactBp: run.tailImpactBp };
+}
+
+/**
  * Resolve the locked round for every fund. Pure in (state, window): the same
  * inputs always produce the same results, so a replay reproduces them. A
  * member who submitted nothing keeps their drifted positions. Each bank's
- * deposit-run draw comes from its own seeded stream.
+ * deposit-run draw comes from its own seeded stream. In an auction round the
+ * secondary 10y carries the tail impact, and awarded bonds land in members'
+ * sleeves at the stop-out; a member who submitted nothing keeps them.
  */
 export function resolveLockedRound(state: SessionState, window: MarketWindow): Extract<NewEvent, { type: "round.resolved" }> {
   const open = state.open;
   if (!open || !open.locked) throw new Error("the round must be open and locked before it is resolved");
-  const tenYearOutcomeBp = windowEnd(window).curve["10y"] / 1e-4;
+  const cleared = open.auction?.cleared ?? null;
+  const win = cleared ? applyTailImpact(window, cleared.tailImpactBp) : window;
+  const marketYield = windowStart(win).curve["10y"];
+  const tenYearOutcomeBp = windowEnd(win).curve["10y"] / 1e-4;
   const results: Record<string, ResolvedFund> = {};
 
   for (const [fundId, rec] of Object.entries(state.funds)) {
-    const members = Object.values(rec.sleeves).map((sleeve) => ({
-      sleeve,
-      target: open.allocations[fundId]?.[sleeve.memberId] ?? sleeve.weights,
-    }));
+    const sleeves = Object.values(rec.sleeves);
+    const fundAward = cleared?.awards[fundId] ?? 0;
+    const split = fundAward > 0 ? (open.auction?.assignments[fundId] ?? proRataAssignment(fundAward, sleeves)) : {};
+    const members = sleeves.map((sleeve) => {
+      const notional = split[sleeve.memberId] ?? 0;
+      const award: Award | null = cleared && notional > 0 ? { notional, stopOut: cleared.stopOut } : null;
+      const held = award ? awardedSleeve(sleeve, award, marketYield).sleeve.weights : sleeve.weights;
+      const target = open.allocations[fundId]?.[sleeve.memberId] ?? held;
+      return award ? { sleeve, target, award } : { sleeve, target };
+    });
     let r: FundRoundResult;
     let book: HtmLot[] = rec.book;
     if (rec.fund.role === "bank") {
       const bank = resolveBankRound({
         fund: rec.fund,
         members,
-        window,
+        window: win,
         bank: {
           tag: open.tags[fundId] ?? "afs",
           book: rec.book,
@@ -219,7 +318,7 @@ export function resolveLockedRound(state: SessionState, window: MarketWindow): E
       r = bank;
       book = bank.bank.book;
     } else {
-      r = resolveFundRound({ fund: rec.fund, members, window });
+      r = resolveFundRound({ fund: rec.fund, members, window: win });
     }
     const f = open.forecasts[fundId];
     results[fundId] = {
@@ -245,15 +344,17 @@ export interface ReplayMismatch {
   seq: number;
   round: number;
   fundId: string;
-  field: "fundReturn" | "normalizedExcess" | "penaltyPoints" | "missing";
+  /** For an auction clearing, `fundId` is "auction" on a stop-out mismatch. */
+  field: "fundReturn" | "normalizedExcess" | "penaltyPoints" | "missing" | "stopOut" | "award";
   logged: number | null;
   recomputed: number | null;
 }
 
 /**
- * Rebuild a session from its log. Every logged round result is recomputed
- * from the state before it and compared; any difference is reported. The
- * logged result is then applied, so later rounds follow the log.
+ * Rebuild a session from its log. Every logged auction clearing and round
+ * result is recomputed from the state before it and compared; any
+ * difference is reported. The logged event is then applied, so later rounds
+ * follow the log.
  */
 export function replay(
   events: readonly SessionEvent[],
@@ -263,6 +364,18 @@ export function replay(
   let state = emptySession();
   const mismatches: ReplayMismatch[] = [];
   for (const e of events) {
+    if (e.type === "auction.cleared" && state.open?.auction && !state.open.auction.cleared) {
+      const open = state.open;
+      const again = clearRoundAuction(state, windowFor(open.episodeId, open.offsetBp));
+      if (!(Math.abs(e.stopOut - again.stopOut) <= tolerance)) {
+        mismatches.push({ seq: e.seq, round: e.round, fundId: "auction", field: "stopOut", logged: e.stopOut, recomputed: again.stopOut });
+      }
+      for (const fundId of new Set([...Object.keys(e.playerAwards), ...Object.keys(again.playerAwards)])) {
+        const logged = e.playerAwards[fundId] ?? 0;
+        const redo = again.playerAwards[fundId] ?? 0;
+        if (Math.abs(logged - redo) > 1e-6) mismatches.push({ seq: e.seq, round: e.round, fundId, field: "award", logged, recomputed: redo });
+      }
+    }
     if (e.type === "round.resolved") {
       const open = state.open;
       if (!open) throw new Error(`event ${e.seq}: round resolved with no open round`);

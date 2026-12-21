@@ -23,6 +23,7 @@ export * from "./surveillance/monitors.ts";
 export * from "./session/session.ts";
 export * from "./blinding/curveOffset.ts";
 export * from "./auctions/clear.ts";
+export * from "./auctions/roundAuction.ts";
 
 export { intervalScore } from "./scoring/intervalScore.ts";
 export { percentileRanks } from "./scoring/percentileRanks.ts";
