@@ -46,9 +46,9 @@ Second pull request (round resolution, built on the formulas):
 - [x] Round resolution: drift positions, apply trades and costs, price the round, check pooled margin at the worst point of the daily path, execute forced sales, update return indices, apply drawdown stops and blow-ups with relaunch
 - [x] Role mandates and allocation checks (limits, repo, initial margin); role benchmarks
 - [x] Blinded market windows built from episode files
-- [ ] Bank AFS/HTM book accounting, deposit-run execution, final mark
-- [ ] Market agents and hidden house funds; the house dealer must be at least three bidders, since the 35% cap stops one bidder backstopping an auction
-- [ ] Full fund score assembly across rounds, including six-round sessions
+- [x] Bank AFS/HTM book accounting, deposit-run execution, final mark
+- [x] Market agents (five types, three house dealers) and hidden house funds (benchmark, trend, carry)
+- [x] Full score assembly across rounds for funds and team members, including six-round sessions, with a leaderboard that hides house funds
 - [ ] Surveillance monitors
 - [ ] Event log and replay
 

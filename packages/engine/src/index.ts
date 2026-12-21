@@ -14,6 +14,11 @@ export * from "./roles/mandates.ts";
 export * from "./roles/benchmarks.ts";
 export * from "./market/window.ts";
 export * from "./round/resolveFund.ts";
+export * from "./roles/bankBook.ts";
+export * from "./round/resolveBank.ts";
+export * from "./agents/auctionAgents.ts";
+export * from "./agents/houseFunds.ts";
+export * from "./scoring/session.ts";
 export * from "./blinding/curveOffset.ts";
 export * from "./auctions/clear.ts";
 
