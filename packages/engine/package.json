@@ -10,7 +10,8 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "calibrate": "node scripts/calibrate.ts"
   },
   "devDependencies": {
     "typescript": "5.9.3",

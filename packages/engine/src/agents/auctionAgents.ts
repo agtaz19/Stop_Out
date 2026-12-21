@@ -38,10 +38,12 @@ interface Archetype {
  * These are starting values for the phase 3 calibration.
  */
 export const ARCHETYPES: Readonly<Record<AgentType, Archetype>> = {
-  foreignOfficial: { bidderClass: "indirect", count: 4, demandMultiple: 0.2, sizeSigma: 0.2, spreadBp: 0, spreadNoiseBp: 0.3 },
-  foreignPrivate: { bidderClass: "indirect", count: 6, demandMultiple: 0.15, sizeSigma: 0.25, spreadBp: 0.2, spreadNoiseBp: 0.5 },
-  realMoney: { bidderClass: "direct", count: 7, demandMultiple: 0.15, sizeSigma: 0.25, spreadBp: 0.3, spreadNoiseBp: 0.6 },
-  hedgeFund: { bidderClass: "direct", count: 7, demandMultiple: 0.1, sizeSigma: 0.35, spreadBp: 0.5, spreadNoiseBp: 0.8 },
+  // Non-dealer demand calibrated in phase 3 (docs/CALIBRATION.md): about 0.9x
+  // the offering in total, so tails average under 1bp.
+  foreignOfficial: { bidderClass: "indirect", count: 4, demandMultiple: 0.3, sizeSigma: 0.2, spreadBp: 0, spreadNoiseBp: 0.3 },
+  foreignPrivate: { bidderClass: "indirect", count: 6, demandMultiple: 0.22, sizeSigma: 0.25, spreadBp: 0.2, spreadNoiseBp: 0.5 },
+  realMoney: { bidderClass: "direct", count: 7, demandMultiple: 0.22, sizeSigma: 0.25, spreadBp: 0.3, spreadNoiseBp: 0.6 },
+  hedgeFund: { bidderClass: "direct", count: 7, demandMultiple: 0.15, sizeSigma: 0.35, spreadBp: 0.5, spreadNoiseBp: 0.8 },
   houseDealer: { bidderClass: "dealer", count: 3, demandMultiple: 1.05, sizeSigma: 0, spreadBp: 2, spreadNoiseBp: 0 },
 };
 
@@ -85,14 +87,20 @@ export function generateAgentBids(
   state: AgentMarketState,
   rng: Rng,
   archetypes: Readonly<Record<AgentType, Archetype>> = ARCHETYPES,
+  tone: { sizeSigma: number; spreadBp: number } = { sizeSigma: 0, spreadBp: 0 },
 ): CompetitiveBid[] {
   const bids: CompetitiveBid[] = [];
+  // Auction tone: one shock shared by every non-dealer, so some auctions go
+  // well and some badly, as real ones do. Positive z means strong demand.
+  const z = tone.sizeSigma > 0 || tone.spreadBp > 0 ? rng.normal() : 0;
   for (const [type, a] of Object.entries(archetypes) as [AgentType, Archetype][]) {
     const b = biases(type, state);
     const meanEach = (a.demandMultiple * offering) / a.count;
     for (let j = 0; j < a.count; j += 1) {
-      const size = type === "houseDealer" ? meanEach : meanEach * Math.exp(b.logSize + a.sizeSigma * rng.normal() - (a.sizeSigma * a.sizeSigma) / 2);
-      const spread = type === "houseDealer" ? rng.uniform(1, 3) + b.spreadBp : a.spreadBp + b.spreadBp + a.spreadNoiseBp * rng.normal();
+      const dealer = type === "houseDealer";
+      const toneLog = dealer ? 0 : tone.sizeSigma * z - (tone.sizeSigma * tone.sizeSigma) / 2;
+      const size = dealer ? meanEach : meanEach * Math.exp(b.logSize + toneLog + a.sizeSigma * rng.normal() - (a.sizeSigma * a.sizeSigma) / 2);
+      const spread = dealer ? rng.uniform(1, 3) + b.spreadBp : a.spreadBp + b.spreadBp - tone.spreadBp * z + a.spreadNoiseBp * rng.normal();
       // Bids are quoted to 0.1bp.
       const bidYield = whenIssued + (Math.round(spread * 10) / 10) * BP;
       bids.push({ bidder: `agent:${type}-${j + 1}`, bidderClass: a.bidderClass, yield: bidYield, size });

@@ -37,7 +37,13 @@ export const autoLeaderboardRounds = (rounds: number): number[] =>
 export interface SurveillanceParams {
   mirror: { cosineMax: number; limitUseMin: number; roundsMin: number };
   auction: { clusterBp: number; aboveWiBp: number; fundsMin: number };
-  copy: Record<"in_person" | "remote", { secondsMax: number; cosineMin: number; roundsMin: number }>;
+  copy: Record<"in_person" | "remote", { secondsMax: number; cosineMin: number; roundsMin: number; normMin: number; sizeTolerance: number }>;
+  /**
+   * Expected false flags per monitor per session. Each pairwise monitor
+   * flags only matches too consistent to be chance at this budget, so the
+   * queue stays short at any session size (see surveillance/scaling.ts).
+   */
+  falseFlagBudget: number;
 }
 
 /** Everything a facilitator may set for a session. What is not here is locked (see LOCKED_RULES). */
@@ -92,7 +98,12 @@ export const DEFAULT_SESSION_PARAMS: SessionParams = {
   surveillance: {
     mirror: { cosineMax: -0.8, limitUseMin: 0.7, roundsMin: 3 },
     auction: { clusterBp: 0.5, aboveWiBp: 2, fundsMin: 3 },
-    copy: { in_person: { secondsMax: 15, cosineMin: 0.95, roundsMin: 3 }, remote: { secondsMax: 30, cosineMin: 0.95, roundsMin: 2 } },
+    // Calibrated in phase 3 (docs/CALIBRATION.md) on active risk, the position minus the benchmark.
+    copy: {
+      in_person: { secondsMax: 10, cosineMin: 0.99, roundsMin: 3, normMin: 0.06, sizeTolerance: 0.05 },
+      remote: { secondsMax: 20, cosineMin: 0.99, roundsMin: 2, normMin: 0.06, sizeTolerance: 0.05 },
+    },
+    falseFlagBudget: 0.1,
   },
 };
 
@@ -303,6 +314,8 @@ const BOUNDS: readonly Bound[] = [
   ["auction.maxCompetitiveBids", 1, 3],
   ["auction.tailImpactKappa", 0, 1],
   ["auction.agentDemandScale", 0.5, 2],
+  ["auction.demandToneSigma", 0, 0.6],
+  ["auction.toneSpreadBp", 0, 3],
   ["auction.houseDealers", 3, 3],
   ...(["briefing", "privateForecast", "huddle", "auctionBidding", "trading", "forecast", "debrief"] as const).map(
     (k): Bound => [`timersSeconds.${k}`, 10, 600],
@@ -317,7 +330,10 @@ const BOUNDS: readonly Bound[] = [
     [`surveillance.copy.${f}.secondsMax`, 5, 120],
     [`surveillance.copy.${f}.cosineMin`, 0.8, 1],
     [`surveillance.copy.${f}.roundsMin`, 2, 8],
+    [`surveillance.copy.${f}.normMin`, 0, 1],
+    [`surveillance.copy.${f}.sizeTolerance`, 0.01, 1],
   ]),
+  ["surveillance.falseFlagBudget", 0.01, 1],
 ];
 
 const at = (o: unknown, path: string): unknown => path.split(".").reduce<unknown>((x, k) => (isObject(x) ? x[k] : undefined), o);

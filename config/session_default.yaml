@@ -2,9 +2,9 @@
 # defaults and may override any value except the locked rules listed in the
 # README (Session plans). The engine's copy is DEFAULT_SESSION_PARAMS in
 # packages/engine/src/scenario/plan.ts.
-# Values marked as starting points in the design
-# spec (tau, s0, kappa, eta, agent parameters, surveillance thresholds) are
-# placeholders until the phase 3 calibration runs.
+# Auction agents and surveillance thresholds were calibrated in phase 3
+# (docs/CALIBRATION.md). tau, s0, kappa, and eta remain starting points until
+# the margin and drawdown-stop decisions in that document are made.
 
 session:
   format: in_person            # in_person | remote | hybrid
@@ -74,16 +74,19 @@ auction:
 
 agents:
   target_cover_multiple: 1.6
-  demand_scale: 1.0            # non-dealer agent demand; below 1 makes auctions harder to clear
+  demand_scale: 1.0            # non-dealer agent demand relative to the calibrated base (about 0.9x the offering); below 1 makes auctions harder to clear
+  tone_sigma: 0.30             # auction tone: one demand shock shared by all non-dealers (log-size sigma)
+  tone_spread_bp: 1.0          # and the yield shift it brings, in bp per sigma
   counts: { foreign_official: 4, foreign_private: 6, real_money: 7, hedge_fund: 7, house_dealer: 3 }
   seed: random                 # stored in the event log, never sent to clients
 
-surveillance:
+surveillance:                  # calibrated in phase 3; see docs/CALIBRATION.md
+  false_flag_budget: 0.10      # expected false flags per monitor per session
   mirror:  { cosine_max: -0.80, limit_use_min: 0.70, rounds_min: 3 }
-  auction: { cluster_bp: 0.5, above_wi_bp: 2.0, funds_min: 3 }
-  copy:
-    in_person: { seconds_max: 15, cosine_min: 0.95, rounds_min: 3 }
-    remote:    { seconds_max: 30, cosine_min: 0.95, rounds_min: 2 }
+  auction: { cluster_bp: 0.5, above_wi_bp: 2.0, funds_min: 3 }   # single-auction check up to 15 bidding funds
+  copy:                        # on active positions (position minus benchmark)
+    in_person: { seconds_max: 10, cosine_min: 0.99, rounds_min: 3, norm_min: 0.06, size_tolerance: 0.05 }
+    remote:    { seconds_max: 20, cosine_min: 0.99, rounds_min: 2, norm_min: 0.06, size_tolerance: 0.05 }
 
 blinding:
   curve_offset_bp: [50, 150]   # hidden per-episode shift, either sign; revealed at the end

@@ -137,9 +137,9 @@ describe("auction agents", () => {
     }
   });
 
-  it("is replayable and covers about 1.65x the offering on average", () => {
+  it("is replayable and covers about 1.95x the offering on average", () => {
     expect(generateAgentBids(1e9, 0.04, calm, createRng("r"))).toEqual(generateAgentBids(1e9, 0.04, calm, createRng("r")));
-    expect(total(calm)).toBeCloseTo(1.65, 1);
+    expect(total(calm)).toBeCloseTo(1.95, 1);
   });
 
   it("applies scheduled and state biases", () => {
@@ -152,7 +152,7 @@ describe("auction agents", () => {
     const r = clearAuction({ offering: 1e9, whenIssued: 0.04, competitive: generateAgentBids(1e9, 0.04, calm, createRng("a")), nonCompetitive: [] });
     expect(r.unsold).toBeCloseTo(0, 0);
     expect(r.tailBp).toBeGreaterThanOrEqual(0);
-    expect(r.shares.dealer).toBeGreaterThan(0.2);
+    expect(r.shares.dealer).toBeGreaterThan(0.05);
   });
 });
 

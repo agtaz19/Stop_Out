@@ -2,7 +2,7 @@
 
 A facilitator-led Treasury and equity trading game for 5 to 1,000 players, run in person or remotely around one shared host monitor. Players join as a team or solo and are assigned a small, mid, or large fund ($5M to $1B). A team splits its fund among its members; a solo player runs the whole fund. Before the event, the facilitator plans every round from curated historical episodes, custom real dates, or fictional markets, starting from a preset and adjusting its parameters. Funds trade against hidden, rules-driven market agents, with real dates hidden. Funds are scored on risk-adjusted excess return against their mandate and on how well calibrated their yield forecasts are.
 
-**Status:** phases 0 to 2 of 0 to 9 are done; data gathering is the last build phase (see [docs/ROADMAP.md](docs/ROADMAP.md)). The repository, CI, episode data pipeline, and game engine core are built: pricing, margin, role events, auctions, market agents, house funds, scoring, surveillance, and an event log with replay. The server and clients come next. The full game design is in the shared design spec: [Stop-Out: Game Design Spec](https://claude.ai/artifact/2QjkGqc7zLxyutMdHuRNLQ), with engine mechanics in its [Engine spec tab](https://claude.ai/artifact/2QjkGqc7zLxyutMdHuRNLQ#2ae9412c-4394). Screen mockups are in [Stop-Out Screen Mockups](https://claude.ai/artifact/2TAvXw4j64N63stD9ECHpz). Both are private until shared by their owner; see [docs/README.md](docs/README.md).
+**Status:** phases 0 to 2 of 0 to 9 are done and phase 3 (calibration) is underway; data gathering is the last build phase (see [docs/ROADMAP.md](docs/ROADMAP.md)). The repository, CI, episode data pipeline, and game engine core are built: pricing, margin, role events, auctions, market agents, house funds, scoring, surveillance, and an event log with replay. A bot simulator now plays full sessions headless for calibration and for preflight checks of a facilitator's plan. The server and clients come next. The full game design is in the shared design spec: [Stop-Out: Game Design Spec](https://claude.ai/artifact/2QjkGqc7zLxyutMdHuRNLQ), with engine mechanics in its [Engine spec tab](https://claude.ai/artifact/2QjkGqc7zLxyutMdHuRNLQ#2ae9412c-4394). Screen mockups are in [Stop-Out Screen Mockups](https://claude.ai/artifact/2TAvXw4j64N63stD9ECHpz). Both are private until shared by their owner; see [docs/README.md](docs/README.md).
 
 ## Getting started
 
@@ -55,7 +55,7 @@ Built files land in `data/episodes/` and are not committed until the data licens
 | Joining | QR code and room code on the monitor | Room code posted in the call chat |
 | Team discussion | Teams sit together, apart from other teams | Everyone stays in one shared call, with no breakout rooms; teams talk however they prefer, such as a private chat |
 | Timers | Default | Huddle and trading window each +30s |
-| Copy-timing monitor | ≤ 15s, ≥ 3 rounds | ≤ 30s, ≥ 2 rounds |
+| Copy-timing monitor | ≤ 10s, ≥ 3 rounds | ≤ 20s, ≥ 2 rounds |
 
 ### Scaling
 
@@ -77,7 +77,7 @@ Round and auction counts are the standard plan's; a custom plan sets its own.
 - **Joining:** self-registration with the room code. Above 100 players the roster is approved in bulk with spot checks.
 - **Venue network:** 1,000 phones can saturate venue Wi-Fi. The player client is kept small and resumes after a dropped connection; only the server's clock decides what made the lock.
 - **Auctions:** non-competitive bids together fill at most 30% of the offering, prorated, so competitive bids still set the price.
-- **Surveillance:** pairwise monitors compare every pair of funds, so chance matches grow with the square of the fund count. Thresholds are calibrated to keep false flags under one per session at 1,000 players.
+- **Surveillance:** pairwise monitors compare every pair of funds, so chance matches grow with the square of the fund count. Each pairwise monitor therefore also tests whether a pair's matches are too consistent to be chance, at a false-flag budget of 0.1 per monitor per session. In simulation this holds false flags at 0.15 per session or fewer from 12 to 1,000 players (see [docs/CALIBRATION.md](docs/CALIBRATION.md)).
 
 ### Round loop
 
@@ -221,9 +221,11 @@ Agents are rules-driven: each is a short set of fixed rules plus a seeded random
 
 Bid rules for agent $j$ of type $k$. Here $z_r$ is the market state: last round's 10y change, the 10y against its 1-year average, the 2s10s slope, VIX, and the dollar's change. $b_{k,r}$ is the scheduled bias for that episode's auction:
 
-$$Q_j = \bar{Q}_k \exp\!\left(\beta_k^{\top} z_r + b_{k,r} + \sigma_k \varepsilon_j\right), \qquad y_j = y_{\text{WI}} + \mu_k + \gamma_k^{\top} z_r + \nu_k u_j$$
+$$Q_j = \bar{Q}_k \exp\!\left(\beta_k^{\top} z_r + b_{k,r} + s\,\zeta - \tfrac{s^2}{2} + \sigma_k \varepsilon_j\right), \qquad y_j = y_{\text{WI}} + \mu_k + \gamma_k^{\top} z_r - g\,\zeta + \nu_k u_j$$
 
-The agents are calibrated to cover about 1.6× the offering on average, so total bid-to-cover lands near 2.3–2.6.
+$\zeta$ is the auction's tone: one standard normal draw shared by every non-dealer agent, so some auctions go well and some badly, as real ones do ($s = 0.3$, $g = 1$bp). Dealers do not take the shock.
+
+Phase 3 calibration set non-dealer demand to about 0.9× the offering in total and the agents together to about 1.95×. In simulated sessions from 12 to 1,000 players, bid-to-cover averages 2.2 to 2.7 and the tail averages +0.6 to +0.9bp with a standard deviation near 1bp (see [docs/CALIBRATION.md](docs/CALIBRATION.md)).
 
 **House funds** are a second kind of hidden agent. They trade the same instruments as players and count in the rankings, but never appear on the leaderboard, cannot win awards, and are left out of the crowd-positioning chart. Each follows one fixed strategy with noise: hugging its benchmark, following the trend in the 10y, or harvesting carry. Sessions under 41 players add them until there are 8 funds; larger sessions add 3.
 
@@ -264,12 +266,14 @@ Coordination within a fund is teamwork. Coordination between funds, including be
 
 | Monitor | v1 threshold | Action |
 | --- | --- | --- |
-| Mirror pair | Risk-vector cosine ≤ −0.8, both funds ≥ 70% of limits, in ≥ 3 rounds | Review; forfeit round points |
-| Auction cluster | ≥ 3 human funds within 0.5bp of each other and ≥ 2bp above WI | Review; void awards |
-| Copy timing | In person: ≤ 15s, cos ≥ 0.95, ≥ 3 rounds. Remote: ≤ 30s, ≥ 2 rounds | Warning |
+| Mirror pair | Risk-vector cosine ≤ −0.8, both funds ≥ 70% of limits, in ≥ 3 rounds, and too consistent to be chance | Review; forfeit round points |
+| Auction cluster | In an auction with up to 15 bidding funds: ≥ 3 funds within 0.5bp of each other and ≥ 2bp above WI, and unlikely by chance. Across a session: funds bidding within 0.1bp of each other, ≥ 2bp above WI, in auction after auction | Review; void awards |
+| Copy timing | Active positions (position minus benchmark) with cos ≥ 0.99 and sizes within 5%. In person: ≤ 10s, ≥ 3 rounds. Remote: ≤ 20s, ≥ 2 rounds. Too consistent to be chance | Warning |
 | Account integrity | Token on two devices, device tied to two players, or one roster name on two funds | Block; review |
 
-The risk vector is DV01 by tenor and equity exposure, measured per $100M of capital and divided by role limits, so funds of every size compare fairly. The enforcement ladder is flag, private warning, forfeit of round points, then disqualification from awards. A person makes every sanction decision.
+The risk vector is DV01 by tenor and equity exposure, measured per $100M of capital and divided by role limits, so funds of every size compare fairly.
+
+"Too consistent to be chance" is a test, not a feel. If B acts independently of A, B is no more likely to match A than any other eligible fund is, so each round's chance of an A-B match is estimated from how often A and B match everyone else. A pair is flagged only if its run of matches across rounds is less likely than the false-flag budget divided by the number of pairs tested. Funds that match many others by habit, such as benchmark huggers or everyone following the same signal, are not flagged for it; a pair that matches only each other, round after round, is. The enforcement ladder is flag, private warning, forfeit of round points, then disqualification from awards. A person makes every sanction decision.
 
 ---
 
@@ -326,14 +330,18 @@ stop_out/
 │       ├── src/auctions/      # bid rules, clearing, tail impact, awards
 │       ├── src/agents/        # market agents and hidden house funds
 │       ├── src/scoring/       # interval score, percentile ranks, round points, IR*
-│       ├── src/surveillance/  # the four monitors
+│       ├── src/surveillance/  # the four monitors and the chance test that scales them
 │       ├── src/session/       # event log, reducer, replay
+│       ├── src/scenario/      # session plans, presets, fictional markets
+│       ├── src/sim/           # bots, regimes, headless sessions, calibration, preflight
+│       ├── scripts/           # calibration report
 │       └── test/
 ├── apps/                      # planned: server, player, host, spectator, facilitator
 ├── prep/                      # planned: desk prep kit and offline sandbox
 └── docs/
     ├── README.md              # links to the spec and mockups
-    └── ROADMAP.md             # phases and exit criteria
+    ├── ROADMAP.md             # phases and exit criteria
+    └── CALIBRATION.md         # phase 3 method, results, and open decisions
 ```
 
 ## Configuration
@@ -420,18 +428,19 @@ analyst_panel:
   lookback_days: [20, 60]      # realized vol and changes from data before the window only
 
 surveillance:
+  false_flag_budget: 0.10      # expected false flags per monitor per session
   mirror:  { cosine_max: -0.80, limit_use_min: 0.70, rounds_min: 3 }
   auction: { cluster_bp: 0.5, above_wi_bp: 2.0, funds_min: 3 }
   copy:
-    in_person: { seconds_max: 15, cosine_min: 0.95, rounds_min: 3 }
-    remote:    { seconds_max: 30, cosine_min: 0.95, rounds_min: 2 }
+    in_person: { seconds_max: 10, cosine_min: 0.99, rounds_min: 3, norm_min: 0.06, size_tolerance: 0.05 }
+    remote:    { seconds_max: 20, cosine_min: 0.99, rounds_min: 2, norm_min: 0.06, size_tolerance: 0.05 }
 ```
 
-The values for τ, $s_0$, κ, η, the agent parameters, and the surveillance thresholds are starting points. Calibrate them with the simulation harness (phase 3) before the first live session. The targets:
+Auction agents and surveillance thresholds were calibrated in phase 3 with the simulation harness (`pnpm --filter @stop-out/engine calibrate`) against these targets, on fictional windows until real data arrives in phase 8. Results, methods, and open questions are in [docs/CALIBRATION.md](docs/CALIBRATION.md).
 
-- honest-fund false flags under 1 per session
-- no passive strategy finishing in the top quartile
-- total bid-to-cover between 2.3 and 2.6
+- auction bid-to-cover between 2.2 and 2.8, mean tail between −0.5 and +1bp
+- false flags at most 0.5 per session at every size; planted colluders caught at least 80% of the time
+- a bot right on direction 65% of the time beats a random bot by at least 0.1 in mean final percentile; maximum-risk coin-flippers average below the median
 
 ---
 

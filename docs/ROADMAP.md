@@ -63,11 +63,14 @@ v1 simplifications to revisit in calibration: the tail impact persists for the w
 
 ## Phase 3: calibration
 
-- [ ] Synthetic window generator (seeded curve, VIX, and equity paths spanning calm, selloff, rally, and stress regimes) so calibration does not wait for real data
-- [ ] Simulation harness: bots for each role and strategy, full sessions run headless, and the calibration targets reported
-- [ ] Tune τ, $s_0$, κ, η, the agent parameters, and the monitor thresholds against the targets
-- [ ] Calibrate each preset, and scale the surveillance thresholds with the fund count so false flags stay under one per session at 1,000 players
-- [ ] Preflight simulation: run bots through a facilitator's plan before the event and report bid-to-cover, margin-call frequency, and passive-strategy rank
+- [x] Synthetic regime windows (calm, selloff, rally, stress, inflation scare, whipsaw) drawn from the fictional market generator, so calibration does not wait for real data
+- [x] Simulation harness: bots for each role and strategy (passive, momentum, carry, random, informed, gambler) with their own styles, full sessions run headless through the engine, planted colluders, and the targets reported (`pnpm --filter @stop-out/engine calibrate`)
+- [x] Auction agents tuned: base non-dealer demand and a shared auction tone, so bid-to-cover and tails match recent 10-year auctions
+- [x] Surveillance scaled with the fund count: a chance test on every pairwise monitor at a false-flag budget, copy timing on active positions with a size match, and auction rings tested across a session's auctions
+- [x] Each preset simulated
+- [x] Preflight: rehearse a facilitator's plan with bots and warn about harsh rounds, weak auctions, and noisy thresholds
+- [ ] Decide the two locked-rule findings in docs/CALIBRATION.md (repo margin, drawdown stop on benchmark risk), then tune τ, $s_0$, κ, η, and the penalty frequencies against them
+- [ ] Rerun on curated episodes once phase 8 has built them
 
 ## Phase 4: server
 

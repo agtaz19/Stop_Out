@@ -22,6 +22,12 @@ export interface AuctionRules {
   tailImpactKappa: number;
   /** Scales every non-dealer agent's demand: below 1 makes auctions harder to clear, above 1 easier. */
   agentDemandScale: number;
+  /**
+   * Auction tone: a shock shared by all non-dealer agents in an auction,
+   * moving their demand (log-size sigma) and their yields (bp per sigma).
+   */
+  demandToneSigma: number;
+  toneSpreadBp: number;
   /** House dealer agents, who share the dealer obligation with large human funds. */
   houseDealers: number;
 }
@@ -37,6 +43,8 @@ export const AUCTION_RULES: Readonly<AuctionRules> = {
   maxCompetitiveBids: 3,
   tailImpactKappa: 0.5,
   agentDemandScale: 1,
+  demandToneSigma: 0.3,
+  toneSpreadBp: 1,
   houseDealers: ARCHETYPES.houseDealer.count,
 };
 
@@ -202,7 +210,7 @@ export function runRoundAuction(input: RoundAuctionInput, rules = AUCTION_RULES)
     else for (const b of bid.bids) competitive.push({ bidder, bidderClass: classForTier(tier), yield: b.yield, size: b.size });
   }
   competitive.push(
-    ...generateAgentBids(input.offering, input.whenIssued, input.agentState, input.rng, scaledArchetypes(rules.agentDemandScale)),
+    ...generateAgentBids(input.offering, input.whenIssued, input.agentState, input.rng, scaledArchetypes(rules.agentDemandScale), { sizeSigma: rules.demandToneSigma, spreadBp: rules.toneSpreadBp }),
   );
 
   const result = clearAuction({

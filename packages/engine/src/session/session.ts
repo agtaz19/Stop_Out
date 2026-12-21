@@ -94,7 +94,10 @@ export interface ResolvedFund {
 /** Append-only event log. Persistence (SQLite) belongs to the server; this keeps order and numbering. */
 export class EventLog {
   private readonly events: SessionEvent[] = [];
-  constructor(private readonly clock: () => number = () => Date.now()) {}
+  private readonly clock: () => number;
+  constructor(clock: () => number = () => Date.now()) {
+    this.clock = clock;
+  }
 
   append(event: NewEvent): SessionEvent {
     const full = { ...event, seq: this.events.length + 1, at: this.clock() } as SessionEvent;
@@ -259,6 +262,9 @@ export function reduce(prev: SessionState, e: SessionEvent): SessionState {
   return s;
 }
 
+/** The when-issued yield: the 10y where the window opens, quoted to 0.1bp like the bids. */
+export const whenIssuedFor = (window: MarketWindow): number => (Math.round((windowStart(window).curve["10y"] / 1e-4) * 10) / 10) * 1e-4;
+
 /**
  * Clear the open round's auction: player bids with the seeded agent bids,
  * at a when-issued yield equal to the 10y where the window starts. Pure in
@@ -268,7 +274,7 @@ export function clearRoundAuction(state: SessionState, window: MarketWindow): Ex
   const open = state.open;
   const a = open?.auction;
   if (!open || !a) throw new Error("no auction is open this round");
-  const whenIssued = windowStart(window).curve["10y"];
+  const whenIssued = whenIssuedFor(window);
   const playerBids = Object.values(a.bids).flatMap((bid) => {
     const rec = state.funds[bid.fundId];
     return rec ? [{ tier: rec.fund.tier, bid }] : [];
