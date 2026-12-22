@@ -49,7 +49,7 @@ const quiet = makeWindow([
 ]);
 
 const sleeve = (memberId: string, capital: number, weights: SleeveWeights = NO_POSITIONS): SleeveState => ({
-  memberId, capital, weights, index: 1, peak: 1, halfCapital: false,
+  memberId, capital, weights, index: 1, peak: 1, activeIndex: 1, activePeak: 1, halfCapital: false,
 });
 const fund = (role: FundState["role"], capital: number, tier: FundState["tier"] = "mid"): FundState => ({
   fundId: "F", role, tier, originalCapital: capital, index: 1, peak: 1,

@@ -41,7 +41,7 @@ const win = (end: Curve): MarketWindow => ({
   ],
 });
 const fixedRng = (u: number): Rng => ({ next: () => u, uniform: (a, b) => a + (b - a) * u, normal: () => 0 });
-const sleeve = (id: string, capital: number): SleeveState => ({ memberId: id, capital, weights: NO_POSITIONS, index: 1, peak: 1, halfCapital: false });
+const sleeve = (id: string, capital: number): SleeveState => ({ memberId: id, capital, weights: NO_POSITIONS, index: 1, peak: 1, activeIndex: 1, activePeak: 1, halfCapital: false });
 const bankFund: FundState = { fundId: "B", role: "bank", tier: "mid", originalCapital: 100e6, index: 1, peak: 1 };
 
 describe("HTM book", () => {

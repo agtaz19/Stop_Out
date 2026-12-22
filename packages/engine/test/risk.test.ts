@@ -4,6 +4,9 @@ import {
   bankRunProbability,
   bufferUsd,
   drawdown,
+  haircutRate,
+  REPO_HAIRCUT,
+  stressMultiplier,
   drawFundSize,
   hitsDrawdownStop,
   initialMarginUsd,
@@ -16,22 +19,19 @@ import {
 } from "../src/index.ts";
 
 describe("margin", () => {
-  it("matches the spec's pension without a buffer: forced sale, 35 points at VIX 35", () => {
-    // 150% in 30s on $100M, 50% repo, 30y +60bp: loss = 16 x 0.6% x $150M.
-    const M = variationMarginUsd(0, -16 * 0.006 * 150e6, 50e6, 150e6);
-    expect(M).toBeCloseTo(4.8e6, 0);
-    const call = assessMarginCall(M, 0, 35);
-    expect(call.met).toBe(false);
-    expect(call.shortfall).toBeCloseTo(4.8e6, 0);
-    expect(call.penaltyPoints).toBeCloseTo(35, 10);
+  it("calls futures losses, bond losses long or short, and rising haircuts", () => {
+    expect(variationMarginUsd(0, -10e6, 2e6)).toBe(12e6);
+    expect(variationMarginUsd(5e6, 3e6, 0)).toBe(0);
+    expect(variationMarginUsd(-1e6, 2e6, -1e6)).toBe(1e6);
   });
 
-  it("matches the spec's pension with a 2y buffer: call met, no penalty", () => {
-    const M = variationMarginUsd(0, -13.54e6, 50e6, 150e6);
-    // Only the unencumbered two-thirds of the 2y holding counts.
-    const B = bufferUsd(-0.5 * 100e6, 0, 9.9e6, 50 / 150);
-    expect(B).toBeCloseTo(6.6e6, 0);
-    expect(assessMarginCall(M, B, 35)).toEqual({ met: true, shortfall: 0, penaltyPoints: 0 });
+  it("buffers with capital less haircuts and initial margin, and raises haircuts with VIX", () => {
+    expect(bufferUsd(100e6, 6e6, 2e6)).toBe(92e6);
+    expect(bufferUsd(10e6, 8e6, 4e6)).toBe(0);
+    expect(haircutRate(REPO_HAIRCUT.w30, stressMultiplier(80))).toBeCloseTo(0.16, 12);
+    expect(haircutRate(REPO_HAIRCUT.w10, stressMultiplier(15))).toBeCloseTo(0.02, 12);
+    const call = assessMarginCall(12e6, 4e6, 35);
+    expect(call).toEqual({ met: false, shortfall: 8e6, penaltyPoints: 35 });
   });
 
   it("scales the shortfall penalty from 20 to 60 points with the window's peak VIX", () => {

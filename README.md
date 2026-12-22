@@ -136,9 +136,9 @@ $$\text{cost}_{\text{bp}} = h\,m_r + \eta \sqrt{\frac{Q\,m_r}{V}}, \qquad m_r = 
 
 In calm markets ($m = 1$), a large fund buying $500M of 10s pays about 6.5bp, and a small fund buying $10M pays about 2.2bp. The stress multiplier $m$ makes trading realistically expensive in a panic, up to 4× at a VIX of 80.
 
-**Initial margin:** S&P futures need 8% of notional and each steepener leg 2%, posted in cash. The phone blocks allocations with too little cash. No repo haircuts are applied; role gross limits and tier repo spreads stand in for them.
+**Initial margin and repo haircuts:** S&P futures need 8% of notional and each steepener leg 2%, posted in cash. Bond positions, long or short, are financed in repo at a haircut of 1% (2y), 2% (10y), or 4% (30y) when VIX is 20 or below, rising in proportion to VIX up to four times those rates. The phone blocks allocations whose haircuts and initial margin exceed capital.
 
-**Drawdown stop** (checked on round-end marks): a position that ends a round 10% below its peak can deploy only half its capital the next round, and the fund loses 20 points. The app calls this the drawdown stop so it is not confused with the auction stop-out yield. It is measured on each share's return index (like NAV per unit), so capital moves between members cannot reset or dodge it. That position is a team member's share, or a solo player's whole fund. On a team, the freed half goes to the desk head.
+**Drawdown stop** (checked on round-end marks): a position whose return against its benchmark ends a round $3\tau$ below its peak (18% macro, 6% bank, 9% pension, 4.5% balanced) can deploy only half its capital the next round, and the fund loses 20 points. The app calls this the drawdown stop so it is not confused with the auction stop-out yield. It is measured on each share's active return index, which compounds the share's return less the benchmark's, so losses the mandate forces on a player do not trigger it and capital moves between members cannot reset or dodge it. That position is a team member's share, or a solo player's whole fund. On a team, the freed half goes to the desk head.
 
 ### Role limits (as a share of capital)
 
@@ -146,7 +146,7 @@ In calm markets ($m = 1$), a large fund buying $500M of 10s pays about 6.5bp, an
 | --- | --- | --- | --- | --- | --- |
 | Macro fund | 30% | Cash | Gross ≤ 500%, DV01 ≤ $300k per $100M, equity ±200% | None | 6.0% |
 | Bank treasury | 20% | 70% 2y / 30% 10y | Long-only bonds ≤ 100%, no equity, DV01 ≤ $100k per $100M; AFS or HTM accounting | Deposit run: chance rises with hidden HTM losses; 20% withdrawn | 2.0% |
-| Pension (LDI) | 20% | Liability (30y-like) | Bonds ≤ 150% via repo, equity ≤ 50% | Collateral call at the window's worst point; shortfall beyond the cash and 2y buffer forces a sale | 3.0% |
+| Pension (LDI) | 20% | Liability (30y-like) | Bonds ≤ 150% via repo, equity ≤ 50% | Collateral call at the window's worst point; a shortfall beyond the cash left after haircuts forces a sale | 3.0% |
 | Balanced 60/40 | 30% | 60% S&P / 40% 10y | Long-only, ±20pp per weight | None | 1.5% |
 
 The phone client enforces limits as the player types, and the server validates them again at lock.
@@ -384,10 +384,10 @@ trading_costs:
   forced_sale_cost_multiple: 3
 
 risk:
-  drawdown_stop: 0.10           # checked on round-end marks
+  drawdown_stop_tau_multiple: 3 # on the active return index, checked on round-end marks
   drawdown_stop_capital_cut: 0.50
   initial_margin: { spx_fut: 0.08, steepener_leg: 0.02 }
-  repo_haircuts: none
+  repo_haircuts: { ust2y: 0.01, ust10y: 0.02, ust30y: 0.04 }   # at VIX <= 20; scaled by the stress multiplier
   margin_check: worst_point     # daily path inside the window
   margin_shortfall_penalty: { base: 20, vix_base: 20, max_multiple: 3 }
   blow_up: { fund_drawdown: 0.35, penalty: 100, relaunch_seed: 0.25, retier: true }
@@ -470,9 +470,13 @@ Negative cash pays the bill rate plus the tier's repo spread. Trading cost is ch
 
 **Margin calls** (pooled at the fund level; checked at each window's worst point from the daily path). Variation margin is
 
-$$M = \max\!\big(0, -\text{P\&L}^{\text{worst}}_{\text{futures}}\big) + \max\!\big(0, -\text{P\&L}^{\text{worst}}_{\text{bonds}}\big) \times \frac{\text{repo notional}}{\text{bond notional}}$$
+$$M = \max\!\big(0, -\text{P\&L}_{\text{futures}}\big) + \max\!\big(0, -\text{P\&L}_{\text{bonds}}\big) + K\sum_i \big(h_i(\text{VIX}_t) - h_i(\text{VIX}_0)\big)\lvert w_i\rvert$$
 
-The buffer $B$ is positive cash above initial margin plus unencumbered 2y holdings; a 2y note bought with repo cannot also be the buffer. If $M \le B$, the call is met with no penalty. If $M > B$, the engine closes futures and the steepener, then sells bonds from the longest maturity down, at worst-point prices with triple costs, and the fund loses
+taken at the day of the path where it is largest. The whole bond book is financed in repo, long or short, and the fund keeps its cash, so the buffer is capital less the haircuts and initial margin posted at the open:
+
+$$B = K\Big(1 - \sum_i h_i(\text{VIX}_0)\,\lvert w_i\rvert\Big) - \text{IM}, \qquad h_i(\text{VIX}) = h_i^0 \cdot m(\text{VIX})$$
+
+with $h^0 = 1\%, 2\%, 4\%$ for the 2y, 10y, and 30y and $m$ the stress multiplier. Closing a position releases its margin, at the peak haircut for bonds. If $M \le B$, the call is met with no penalty. If $M > B$, the engine closes futures and the steepener, then sells bonds from the longest maturity down, at worst-point prices with triple costs, and the fund loses
 
 $$20 \cdot \min\!\big(3,\; \max(1,\; \text{VIX}^{\max}_r / 20)\big) \text{ points}$$
 

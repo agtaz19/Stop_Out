@@ -112,7 +112,8 @@ export function fillBreaches(role: Role, holdings: SleeveWeights, size: number, 
   if (m.grossMax !== null && after.gross > m.grossMax + 1e-12 && after.gross > before.gross) {
     v.push(`gross exposure ${after.gross.toFixed(2)}x exceeds ${m.grossMax}x`);
   }
-  if (after.initialMargin > 0 && cash * capital < after.initialMargin - 1e-6) v.push("not enough cash to post initial margin");
+  const imMsg = "not enough cash to post initial margin";
+  if (after.violations.includes(imMsg) && !before.violations.includes(imMsg)) v.push(imMsg);
   return v;
 }
 

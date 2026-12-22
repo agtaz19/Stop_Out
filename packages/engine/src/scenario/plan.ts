@@ -75,8 +75,8 @@ export interface SessionParams {
  */
 export const LOCKED_RULES: readonly string[] = [
   "Score weights (500 round points, 300 risk-adjusted, 200 forecast) and every penalty",
-  "Drawdown stop (10%), blow-up (35%), and relaunch at 25% of starting capital",
-  "Initial margin (8% on S&P futures, 2% per steepener leg) and the margin-call rules",
+  "Drawdown stop (3 tau of active return), blow-up (35% of total return), and relaunch at 25% of starting capital",
+  "Initial margin (8% on S&P futures, 2% per steepener leg) and the margin-call rules (repo haircuts may be set within bounds)",
   "Role mandates and risk budgets (tau)",
   "Team size of 2 to 5, solo entry, and 5 to 1,000 players",
 ];
@@ -93,7 +93,12 @@ export const DEFAULT_SESSION_PARAMS: SessionParams = {
   houseFunds: "auto",
   leaderboardAfterRounds: "auto",
   timersSeconds: { briefing: 45, privateForecast: 15, huddle: 60, auctionBidding: 60, trading: 120, forecast: 30, debrief: 90 },
-  costs: { ...DEFAULT_PARAMS, repoSpreadBp: { ...DEFAULT_PARAMS.repoSpreadBp }, halfSpreadBp: { ...DEFAULT_PARAMS.halfSpreadBp } },
+  costs: {
+    ...DEFAULT_PARAMS,
+    repoSpreadBp: { ...DEFAULT_PARAMS.repoSpreadBp },
+    halfSpreadBp: { ...DEFAULT_PARAMS.halfSpreadBp },
+    repoHaircut: { ...DEFAULT_PARAMS.repoHaircut },
+  },
   auction: { ...AUCTION_RULES },
   surveillance: {
     mirror: { cosineMax: -0.8, limitUseMin: 0.7, roundsMin: 3 },
@@ -305,6 +310,7 @@ const BOUNDS: readonly Bound[] = [
   ["costs.forcedSaleMultiple", 1, 5],
   ...(["w2", "w10", "w30", "equityFutures", "steepener"] as const).map((k): Bound => [`costs.halfSpreadBp.${k}`, 0, 10]),
   ...(["small", "mid", "large"] as const).map((k): Bound => [`costs.repoSpreadBp.${k}`, 0, 300]),
+  ...(["w2", "w10", "w30"] as const).map((k): Bound => [`costs.repoHaircut.${k}`, 0, 0.2]),
   ["auction.offeringShareOfAum", 0.05, 0.5],
   ["auction.offeringMinUsd", 1e8, 1e11],
   ["auction.awardCap", 0.2, 0.5],

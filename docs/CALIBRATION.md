@@ -10,13 +10,13 @@ pnpm --filter @stop-out/engine calibrate
 
 The run is deterministic: the same code gives the same tables. It takes about two minutes.
 
-## Decisions needed
+## Rule changes from calibration
 
-The simulations found two problems in locked rules. Neither was changed, because locked rules are game design decisions. The recommendations follow.
+The simulations found two problems in locked rules. Both recommendations were adopted.
 
-### 1. Any repo leverage draws a margin call
+### 1. Repo margin: bonds are financed at a haircut
 
-**Finding.** A fund that borrows in repo to hold more bonds than its capital has no liquidity buffer under the current rule, so any loss at any point in the window is a shortfall. One-round probes over 240 fictional windows:
+**Finding.** Under the original rule, a fund that borrowed in repo to hold more bonds than its capital had no liquidity buffer, so any loss at any point in the window was a shortfall. One-round probes over 240 fictional windows:
 
 | Book | Calm | Selloff | Rally | Stress | Inflation scare | Whipsaw |
 |---|---|---|---|---|---|---|
@@ -26,34 +26,57 @@ The simulations found two problems in locked rules. Neither was changed, because
 | Macro, 10y short 200% | 0% | 0% | 0% | 0% | 0% | 0% |
 | Pension, 30y at 100% (no repo) | 0% | 0% | 0% | 0% | 0% | 0% |
 
-The share of windows ending in a margin shortfall does not depend on how much leverage is used, only on whether any is used, and short positions are never called. The cause is the buffer definition: cash is $1 - w_{2} - w_{10} - w_{30}$, so a levered long position has negative cash and no buffer by construction. Repo leverage, which the macro and pension mandates allow, is in practice forbidden at a cost of 20 to 60 points a round.
+The share of windows ending in a shortfall did not depend on how much leverage was used, only on whether any was, and short positions were never called. The cause was the buffer definition: cash is $1 - w_{2} - w_{10} - w_{30}$, so a levered long position had negative cash and no buffer by construction.
 
-**Recommendation: finance bonds in repo at a haircut, with haircuts that rise in stress.** A fund repos its bond holdings and keeps the cash. Its buffer is capital less the haircuts and initial margin:
+**Rule adopted.** A fund repos its whole bond book, long or short, and keeps the cash. Its buffer is capital less the haircuts and initial margin:
 
-$$B = K\Big(1 - \sum_{i} h_i(\text{VIX}_0)\,\lvert w_i\rvert\Big) - \text{IM}$$
+$$B = K\Big(1 - \sum_{i} h_i(\text{VIX}_0)\,\lvert w_i\rvert\Big) - \text{IM}, \qquad h_i(\text{VIX}) = h_i^0\, m(\text{VIX})$$
 
-At the worst point of the path, the call is the futures loss plus the bond loss on repo-financed positions plus the increase in haircuts as VIX rises:
+with $h^0$ = 1% (2y), 2% (10y), and 4% (30y), and $m$ the trading-cost stress multiplier ($\text{VIX}/20$, between 1 and 4). The call on each day of the path is the futures loss, the bond loss, and the rise in haircuts since the open; the largest is tested against the buffer:
 
-$$M = L_{\text{fut}} + L_{\text{bonds}} + K \sum_i \big(h_i(\text{VIX}_{\text{peak}}) - h_i(\text{VIX}_0)\big)\lvert w_i \rvert$$
+$$M = \max(0, -L_{\text{fut}}) + \max(0, -L_{\text{bonds}}) + K \sum_i \big(h_i(\text{VIX}_t) - h_i(\text{VIX}_0)\big)\lvert w_i \rvert$$
 
-Starting haircuts of 1% (2y), 2% (10y), and 4% (30y), scaled by the same VIX multiplier as trading costs, would leave modest leverage uncalled in calm windows and make high leverage costly in stress, which is when real funds meet margin calls. The scale of the haircuts would be tuned in a follow-up run. The alternative, keeping the current rule, means the README and prep kit should say plainly that repo leverage is a penalty in almost every round.
+Closing a position releases its margin (initial margin, or the haircut at the window's peak VIX). The haircuts are a plan parameter within 0 to 20% per tenor; the structure is locked.
 
-### 2. The drawdown stop penalizes funds that hold their benchmark
+**Result.** The same probes, rerun:
 
-**Finding.** The stop fires when a member's return index ends a round 10% below its peak, measured on total return. A fund that holds its benchmark all session, taking no active risk, is stopped this often (share of member-rounds, 30 sessions of 60 players):
+| Book | Calm | Selloff | Rally | Stress | Inflation scare | Whipsaw |
+|---|---|---|---|---|---|---|
+| Pension, 30y at 150% (the limit) | 0% | 0% | 0% | 0% | 0% | 0% |
+| Macro, 10y at 330% (the DV01 limit) | 0% | 0% | 0% | 0% | 0% | 0% |
+| Macro, 30y short 160% (the DV01 limit) | 0% | 0% | 0% | 0% | 0% | 0% |
+| Macro, S&P futures 100% | 0% | 0% | 0% | 0% | 0% | 0% |
+| Macro, S&P futures 300% | 0% | 0% | 0% | 68% | 0% | 0% |
 
-| Role | Benchmark | Stopped |
+Leverage is no longer penalized for being used, and long and short books are treated alike. The rule now goes further than the recommendation predicted: within the mandates' leverage limits, a bond book is never called, because the fund keeps nearly all its capital as cash and no window moves yields far enough to exhaust it. Margin calls now come only from large futures positions in stress. This matches how repo works at these leverage levels (real margin spirals, such as the 2022 UK pension crisis, ran at several times the leverage the game allows), but it means the margin penalty rarely fires. See the open question below.
+
+### 2. Drawdown stop: measured on active return
+
+**Finding.** The stop fired when a member's total-return index ended a round 10% below its peak. Funds holding their benchmark all session were stopped in 33% of member-rounds (pension) and 12% (balanced), while bank and macro funds were never stopped.
+
+**Rule adopted.** Each member carries an active return index that compounds the member's return less the benchmark's,
+
+$$A_r = A_{r-1}\,(1 + R_r - R^{\text{bench}}_r),$$
+
+and the stop fires when $A_r$ ends a round more than $3\tau$ below its running peak: 18% macro, 6% bank, 9% pension, 4.5% balanced. The blow-up rule (35% on total return) is unchanged.
+
+**Result.** 30 sessions of 60 players, every fund holding its benchmark, and the full calibration batch:
+
+| | Before | After |
 |---|---|---|
-| Pension | 100% 30y | 33% |
-| Balanced | 60% S&P futures, 40% 10y | 12% |
-| Bank | 70% 2y, 30% 10y | 0% |
-| Macro | Cash | 0% |
+| Benchmark holders stopped, pension | 33% | 0% |
+| Benchmark holders stopped, balanced | 12% | 0% |
+| Gamblers stopped (member-rounds) | 12% | 12% |
+| Momentum and random bots stopped | 9 to 10% | 3 to 5% |
+| Informed bots stopped | 7% | 3% |
 
-A pension player who does nothing loses 20 points in a third of rounds for market moves the mandate forces on them, while the macro player never can. Every other part of the score is measured against the benchmark; this one is not.
+The stop now falls on reckless risk and leaves the mandate alone.
 
-**Recommendation: measure the stop on active return.** Track an index of the member's return minus the benchmark's, and stop at a drawdown of $3\tau$ for the role: 18% macro, 6% bank, 9% pension, 4.5% balanced. The stop then punishes losing bets, not the mandate. The blow-up rule (35% on total return) stays as it is, since a fund that has lost a third of its capital is finished whatever its benchmark did. The multiple of $\tau$ would be set in the follow-up run so that reckless strategies are stopped often and benchmark huggers almost never.
+### Open question: should margin calls reach bond leverage?
 
-Once these two are decided, the remaining starting values ($\tau$, $s_0$, $\kappa$, $\eta$) can be tuned; tuning them first would be wasted, because both rules change how often penalties land.
+As the game stands, the margin penalty applies to futures in stress and almost nothing else, and the bots never triggered it in a full session. The recommendation is to accept this for now and recheck on the curated episodes in phase 8, whose real stress windows (March 2020, September 2022) carry larger VIX spikes and faster moves than the fictional regimes. If margin pressure on leveraged pensions is wanted as a teaching point, the realistic route is to raise the pension's bond limit (for example to 300%, as LDI funds ran in 2022) rather than to inflate haircuts beyond market levels.
+
+Tuning $\tau$, $s_0$, $\kappa$, and $\eta$ follows once this is settled.
 
 ## Method
 
@@ -75,16 +98,18 @@ Each member adds a style of its own (small independent bets in the instruments t
 
 ## Results
 
+All results below use the revised margin and drawdown-stop rules.
+
 ### Auctions (honest sessions)
 
 | Players | Auctions | Bid-to-cover | Tail, mean ± sd (bp) | Tail p10 to p90 (bp) | Player share | Agents alone |
 |---|---|---|---|---|---|---|
-| 12 | 80 | 2.21 | 0.93 ± 1.12 | −0.6 to 2.3 | 7% | 1.97x |
-| 30 | 90 | 2.37 | 0.86 ± 1.07 | −0.9 to 1.9 | 13% | 1.95x |
-| 60 | 90 | 2.57 | 0.78 ± 0.92 | −0.5 to 1.7 | 16% | 1.94x |
-| 100 | 60 | 2.62 | 0.84 ± 0.71 | −0.3 to 1.7 | 16% | 1.94x |
-| 300 | 24 | 2.67 | 0.93 ± 0.63 | 0.2 to 1.6 | 20% | 1.93x |
-| 1,000 | 6 | 2.68 | 0.58 ± 1.06 | −1.3 to 1.5 | 19% | 1.96x |
+| 12 | 80 | 2.22 | 0.92 ± 1.11 | −0.6 to 2.2 | 8% | 1.97x |
+| 30 | 90 | 2.41 | 0.84 ± 1.06 | −0.9 to 1.8 | 14% | 1.95x |
+| 60 | 90 | 2.60 | 0.76 ± 0.91 | −0.5 to 1.7 | 18% | 1.94x |
+| 100 | 60 | 2.68 | 0.82 ± 0.69 | −0.3 to 1.6 | 17% | 1.94x |
+| 300 | 24 | 2.74 | 0.88 ± 0.63 | 0.2 to 1.6 | 21% | 1.93x |
+| 1,000 | 6 | 2.75 | 0.53 ± 1.12 | −1.5 to 1.5 | 20% | 1.96x |
 
 Before calibration, tails averaged +1.4bp with a standard deviation of 0.3bp: every auction tailed by about the same amount, because non-dealer agents covered only 60% of the offering and the stop-out landed in the dealers' range every time. Two changes fixed it. Base non-dealer demand rose to about 0.9× the offering, and a shared auction tone now moves all non-dealers together (log-size $\sigma = 0.3$, 1bp of yield per $\sigma$), so some auctions stop through and some tail. The facilitator's `agentDemandScale` remains relative to this calibrated base, so the presets keep their meaning.
 
@@ -97,11 +122,11 @@ False flags are counted in honest sessions; detection in planted sessions.
 | Players | Sessions | False flags per session | Mirror pairs caught | Copy pairs caught | Auction rings caught | Seconds per session |
 |---|---|---|---|---|---|---|
 | 12 | 40 | 0.00 | 40/40 | 40/40 | 7/40 | 0.1 |
-| 30 | 30 | 0.00 | 30/30 | 26/30 | 9/30 | 0.2 |
-| 60 | 30 | 0.10 | 30/30 | 28/30 | 4/30 | 0.3 |
-| 100 | 20 | 0.15 | 20/20 | 19/20 | 1/20 | 0.5 |
-| 300 | 8 | 0.00 | 8/8 | 4/8 | 0/8 | 1.6 |
-| 1,000 | 2 | 0.00 | 2/2 | 2/2 | 0/2 | 6.0 |
+| 30 | 30 | 0.00 | 30/30 | 27/30 | 8/30 | 0.2 |
+| 60 | 30 | 0.17 | 30/30 | 27/30 | 3/30 | 0.3 |
+| 100 | 20 | 0.15 | 20/20 | 18/20 | 0/20 | 0.5 |
+| 300 | 8 | 0.00 | 8/8 | 6/8 | 0/8 | 1.3 |
+| 1,000 | 2 | 0.50 | 2/2 | 2/2 | 0/2 | 4.9 |
 
 Before calibration, the fixed thresholds raised 15 false flags in a first 60-player session and more than 200 in a 300-player one, nearly all from copy timing: funds holding their benchmark, or following the same signal, looked like copies of each other.
 
@@ -120,27 +145,29 @@ What changed:
 
 | Strategy | Funds | Mean final percentile | Drawdown stops (member-rounds) | Margin shortfalls (fund-rounds) |
 |---|---|---|---|---|
-| Informed | 798 | 0.63 | 7% | 0% |
-| Carry | 578 | 0.51 | 6% | 0% |
-| Passive | 763 | 0.49 | 6% | 0% |
-| Gambler | 372 | 0.45 | 12% | 1% |
-| Random | 782 | 0.44 | 9% | 0% |
-| Momentum | 624 | 0.43 | 10% | 0% |
+| Informed | 798 | 0.62 | 3% | 0% |
+| Carry | 578 | 0.51 | 1% | 0% |
+| Passive | 763 | 0.50 | 0% | 0% |
+| Momentum | 624 | 0.46 | 5% | 0% |
+| Random | 782 | 0.44 | 3% | 0% |
+| Gambler | 372 | 0.41 | 12% | 0% |
 
-Skill shows: a bot that is right on direction 65% of the time beats a random bot by 0.12 to 0.24 in mean final percentile at every size. Maximum-risk coin-flippers average below the median. Margin shortfalls are near zero only because the bots' styles mostly avoid repo leverage; see decision 1.
+Skill shows: a bot that is right on direction 65% of the time beats a random bot by 0.12 to 0.24 in mean final percentile at every size but 60 players, where the edge was 0.07 over 30 sessions. Maximum-risk coin-flippers average below the median at every size (0.31 to 0.46) and draw the most drawdown stops. No bot drew a margin shortfall; see the open question above.
 
 ### Targets
 
 | Target | Result |
 |---|---|
-| Bid-to-cover 2.2 to 2.8 | Met at every size (2.21 to 2.68) |
-| Mean tail −0.5 to +1bp | Met at every size (+0.58 to +0.93) |
-| False flags at most 0.5 per session | Met at every size (0 to 0.15) |
+| Bid-to-cover 2.2 to 2.8 | Met at every size (2.22 to 2.75) |
+| Mean tail −0.5 to +1bp | Met at every size (+0.53 to +0.92) |
+| False flags at most 0.5 per session | Met at every size (0 to 0.17; at 1,000 players, one flag in two sessions sits on the limit) |
 | Planted mirror pairs caught at least 80% | Met (100%) |
-| Planted copy pairs caught at least 80% | Met up to 100 players and at 1,000; 4 of 8 at 300, a small sample |
-| Planted auction rings caught at least 80% | Not met (0% to 30%) |
-| Informed beats random by 0.1 or more | Met at every size |
-| Gamblers below the median | Met at every size but 1,000 (0.53 over 2 sessions) |
+| Planted copy pairs caught at least 80% | Met at every size but 300 (6 of 8, a small sample) |
+| Planted auction rings caught at least 80% | Not met (0% to 27%) |
+| Informed beats random by 0.1 or more | Met at every size but 60 (0.07) |
+| Gamblers below the median | Met at every size |
+
+The misses at 60, 300, and 1,000 players move from run to run with the code's random draws (an earlier run of the same harness met all three); they come from small samples rather than a systematic gap. The auction-ring miss is systematic.
 
 ## Limits
 

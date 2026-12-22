@@ -4,7 +4,7 @@
 # packages/engine/src/scenario/plan.ts.
 # Auction agents and surveillance thresholds were calibrated in phase 3
 # (docs/CALIBRATION.md). tau, s0, kappa, and eta remain starting points until
-# the margin and drawdown-stop decisions in that document are made.
+# the next calibration run against the revised margin and drawdown-stop rules.
 
 session:
   format: in_person            # in_person | remote | hybrid
@@ -43,10 +43,10 @@ trading_costs:
   forced_sale_cost_multiple: 3
 
 risk:
-  drawdown_stop: 0.10           # checked on round-end marks
+  drawdown_stop_tau_multiple: 3 # on the active return index, checked on round-end marks
   drawdown_stop_capital_cut: 0.50
   initial_margin: { spx_fut: 0.08, steepener_leg: 0.02 }
-  repo_haircuts: none
+  repo_haircuts: { ust2y: 0.01, ust10y: 0.02, ust30y: 0.04 }   # at VIX <= 20; scaled by the stress multiplier
   margin_check: worst_point     # daily path inside the window
   margin_shortfall_penalty: { base: 20, vix_base: 20, max_multiple: 3 }
   blow_up: { fund_drawdown: 0.35, penalty: 100, relaunch_seed: 0.25, retier: true }

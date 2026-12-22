@@ -9,12 +9,13 @@ import { MANDATES, type Role, steepenerLegNotionals } from "../roles/mandates.ts
 import {
   BLOW_UP_PENALTY,
   DRAWDOWN_STOP_PENALTY,
+  activeDrawdownLimit,
   hitsDrawdownStop,
   isBlowUp,
   relaunch,
   type Tier,
 } from "../risk/limits.ts";
-import { assessMarginCall, bufferUsd, initialMarginUsd, variationMarginUsd } from "../risk/margin.ts";
+import { assessMarginCall, bufferUsd, haircutRate, initialMarginUsd, REPO_HAIRCUT, variationMarginUsd } from "../risk/margin.ts";
 import { normalizedExcess } from "../scoring/fundScore.ts";
 import { type Award, awardedSleeve } from "../auctions/roundAuction.ts";
 
@@ -30,6 +31,8 @@ export interface EngineParams {
   liquidityUsd: number;
   etaBp: number;
   forcedSaleMultiple: number;
+  /** Repo haircut by tenor at a VIX of 20 or below; scaled up with VIX. */
+  repoHaircut: Readonly<Record<"w2" | "w10" | "w30", number>>;
 }
 
 export const DEFAULT_PARAMS: EngineParams = {
@@ -38,6 +41,7 @@ export const DEFAULT_PARAMS: EngineParams = {
   liquidityUsd: 2e9,
   etaBp: 10,
   forcedSaleMultiple: 3,
+  repoHaircut: { ...REPO_HAIRCUT },
 };
 
 export const NO_POSITIONS: SleeveWeights = { w2: 0, w10: 0, w30: 0, equityFutures: 0, steepener: 0 };
@@ -48,9 +52,15 @@ export interface SleeveState {
   capital: number;
   /** Weights held coming into the round, after drift. */
   weights: SleeveWeights;
-  /** Return index (like NAV per unit) and its running peak; drawdown stops use these. */
+  /** Return index (like NAV per unit) and its running peak. */
   index: number;
   peak: number;
+  /**
+   * Active return index (compounding the member's return less the
+   * benchmark's) and its running peak; the drawdown stop uses these.
+   */
+  activeIndex: number;
+  activePeak: number;
   /** Set by a drawdown stop: only half the capital may be deployed this round. */
   halfCapital: boolean;
 }
@@ -202,14 +212,16 @@ export function resolveFundRound(input: FundRoundInput): FundRoundResult {
     return { original, sleeve, applied, K, tradingCost, cash, im, awardGain: entry.gainUsd };
   });
 
-  // 2. Pooled margin at the worst point of the path.
-  const repoNotional = members.reduce((s, m) => s + Math.max(0, -m.cash) * m.K, 0);
-  const longBondNotional = members.reduce((s, m) => s + (Math.max(0, m.applied.w2) + Math.max(0, m.applied.w10) + Math.max(0, m.applied.w30)) * m.K, 0);
-  const repoShare = longBondNotional > 0 ? Math.min(1, repoNotional / longBondNotional) : 0;
+  // 2. Pooled margin at the worst point of the path. The whole bond book is
+  // financed in repo at a haircut and the fund keeps its cash, so the buffer
+  // is capital less haircuts and initial margin; haircuts rise with VIX.
+  const BONDS = ["w2", "w10", "w30"] as const;
+  const bondNotional = (key: (typeof BONDS)[number]) => members.reduce((s, m) => s + Math.abs(m.applied[key]) * m.K, 0);
+  const haircutsAt = (stress: number) => BONDS.reduce((s, k) => s + haircutRate(p.repoHaircut[k], stress) * bondNotional(k), 0);
+  const capitalTotal = members.reduce((s, m) => s + m.K, 0);
   const imTotal = members.reduce((s, m) => s + m.im, 0);
-  const positiveCash = members.reduce((s, m) => s + Math.max(0, m.cash) * m.K, 0);
-  const twoYear = members.reduce((s, m) => s + Math.max(0, m.applied.w2) * m.K, 0);
-  const buffer = bufferUsd(positiveCash, imTotal, twoYear, repoShare);
+  const haircutsStart = haircutsAt(startStress);
+  const buffer = bufferUsd(capitalTotal, haircutsStart, imTotal);
 
   let worstDay: MarketDay | null = null;
   let worstM = 0;
@@ -220,7 +232,7 @@ export function resolveFundRound(input: FundRoundInput): FundRoundResult {
       fut += pnl.equityFutures + pnl.steepener;
       bonds += pnl.bonds.w2 + pnl.bonds.w10 + pnl.bonds.w30;
     }
-    const M = variationMarginUsd(fut, bonds, repoNotional, longBondNotional);
+    const M = variationMarginUsd(fut, bonds, haircutsAt(stressMultiplier(day.vix)) - haircutsStart);
     if (M > worstM) {
       worstM = M;
       worstDay = day;
@@ -228,9 +240,9 @@ export function resolveFundRound(input: FundRoundInput): FundRoundResult {
   }
   const call = assessMarginCall(worstM, buffer, vixPeak);
 
-  // 3. Forced sales to cover a shortfall.
-  const bondSaleCapacity = (key: "w2" | "w10" | "w30") =>
-    members.reduce((s, m) => s + Math.max(0, m.applied[key]) * m.K, 0) * (1 - repoShare);
+  // 3. Forced sales to cover a shortfall: closing a position releases the
+  // margin posted on it (initial margin, or the haircut at the window's peak).
+  const bondSaleCapacity = (key: (typeof BONDS)[number]) => haircutRate(p.repoHaircut[key], forcedStress) * bondNotional(key);
   const liquidationValue = imTotal + BOND_SALE_ORDER.reduce((s, k) => s + bondSaleCapacity(k), 0);
   const forced: Partial<Record<Instrument, number>> = {};
   if (call.shortfall > 0) {
@@ -252,6 +264,7 @@ export function resolveFundRound(input: FundRoundInput): FundRoundResult {
   }
 
   // 4. Price the round for each member.
+  const benchmark = benchmarkReturn(role, win);
   const equity =
     start.equity !== null && end.equity !== null ? { s0: start.equity, s1: end.equity, dividends: win.equityDividends } : null;
   const results: MemberRoundResult[] = members.map((m) => {
@@ -298,7 +311,9 @@ export function resolveFundRound(input: FundRoundInput): FundRoundResult {
     const memberReturn = capitalEnd / m.original.capital - 1;
     const index = m.sleeve.index * (1 + memberReturn);
     const peak = Math.max(m.sleeve.peak, index);
-    const stop = hitsDrawdownStop(peak, index);
+    const activeIndex = m.sleeve.activeIndex * (1 + memberReturn - benchmark);
+    const activePeak = Math.max(m.sleeve.activePeak, activeIndex);
+    const stop = hitsDrawdownStop(activePeak, activeIndex, activeDrawdownLimit(role));
 
     // Positions drift with their own returns; forced sales close their share.
     const growth: Record<Instrument, number> = {
@@ -324,7 +339,7 @@ export function resolveFundRound(input: FundRoundInput): FundRoundResult {
       awardGainUsd: m.awardGain,
       components: base.components,
       drawdownStop: stop,
-      next: { memberId: m.sleeve.memberId, capital: capitalEnd, weights: drifted, index, peak, halfCapital: stop },
+      next: { memberId: m.sleeve.memberId, capital: capitalEnd, weights: drifted, index, peak, activeIndex, activePeak, halfCapital: stop },
     };
   });
 
@@ -343,11 +358,10 @@ export function resolveFundRound(input: FundRoundInput): FundRoundResult {
     next = { ...input.fund, tier: blowUp.tier, originalCapital: blowUp.capital, index: 1, peak: 1 };
     const seedEach = blowUp.capital / results.length;
     for (const r of results) {
-      r.next = { memberId: r.memberId, capital: seedEach, weights: NO_POSITIONS, index: 1, peak: 1, halfCapital: false };
+      r.next = { memberId: r.memberId, capital: seedEach, weights: NO_POSITIONS, index: 1, peak: 1, activeIndex: 1, activePeak: 1, halfCapital: false };
     }
   }
 
-  const benchmark = benchmarkReturn(role, win);
   return {
     fundId: input.fund.fundId,
     fundReturn,

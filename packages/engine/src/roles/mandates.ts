@@ -1,7 +1,7 @@
 import { dv01PerDollar, modifiedDuration } from "../pricing/bond.ts";
 import { type Curve, TENORS } from "../pricing/curve.ts";
 import { type SleeveWeights, steepenerLegDv01 } from "../pricing/instruments.ts";
-import { initialMarginUsd, legNotionalFromDv01 } from "../risk/margin.ts";
+import { initialMarginUsd, legNotionalFromDv01, REPO_HAIRCUT } from "../risk/margin.ts";
 
 export type Role = "macro" | "bank" | "pension" | "balanced";
 
@@ -55,7 +55,8 @@ const pct = (x: number): string => `${Math.round(x * 100)}%`;
 
 /**
  * Validate a sleeve allocation against its role's limits and the initial
- * margin rule (positive cash must cover initial margin). The phone runs this
+ * margin rule (capital less repo haircuts at a calm VIX must cover initial
+ * margin). The phone runs this
  * as the player types and the server runs it again at lock.
  */
 export function checkAllocation(role: Role, w: SleeveWeights, capital: number, curve: Curve): AllocationCheck {
@@ -90,7 +91,8 @@ export function checkAllocation(role: Role, w: SleeveWeights, capital: number, c
   if (m.grossMax !== null && gross > m.grossMax + 1e-12) v.push(`gross exposure ${gross.toFixed(2)}x exceeds ${m.grossMax}x`);
 
   const initialMargin = initialMarginUsd(w.equityFutures * capital, legs);
-  if (initialMargin > 0 && cash * capital < initialMargin - 1e-6) v.push("not enough cash to post initial margin");
+  const haircuts = capital * (REPO_HAIRCUT.w2 * Math.abs(w.w2) + REPO_HAIRCUT.w10 * Math.abs(w.w10) + REPO_HAIRCUT.w30 * Math.abs(w.w30));
+  if (initialMargin > 0 && capital - haircuts < initialMargin - 1e-6) v.push("not enough cash to post initial margin");
 
   return { ok: v.length === 0, violations: v, dv01Per100M, gross, initialMargin };
 }

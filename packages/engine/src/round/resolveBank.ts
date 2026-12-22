@@ -192,7 +192,7 @@ export function resolveBankRound(input: BankRoundInput): BankRoundResult {
     blowUp = relaunch(input.fund.originalCapital);
     next = { ...input.fund, tier: blowUp.tier, originalCapital: blowUp.capital, index: 1, peak: 1 };
     for (const m of afs.members) {
-      m.next = { memberId: m.memberId, capital: blowUp.capital / afs.members.length, weights: NO_POSITIONS, index: 1, peak: 1, halfCapital: false };
+      m.next = { memberId: m.memberId, capital: blowUp.capital / afs.members.length, weights: NO_POSITIONS, index: 1, peak: 1, activeIndex: 1, activePeak: 1, halfCapital: false };
     }
     book = [];
     penaltyPoints += BLOW_UP_PENALTY;

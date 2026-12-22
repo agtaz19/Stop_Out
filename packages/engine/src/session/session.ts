@@ -185,7 +185,7 @@ export function reduce(prev: SessionState, e: SessionEvent): SessionState {
         fund: { fundId: e.fundId, role: e.role, tier: e.tier, originalCapital: e.capital, index: 1, peak: 1 },
         visible: e.visible,
         sleeves: Object.fromEntries(
-          e.memberIds.map((id) => [id, { memberId: id, capital: each, weights: NO_POSITIONS, index: 1, peak: 1, halfCapital: false }]),
+          e.memberIds.map((id) => [id, { memberId: id, capital: each, weights: NO_POSITIONS, index: 1, peak: 1, activeIndex: 1, activePeak: 1, halfCapital: false }]),
         ),
         book: [],
       };
