@@ -3,6 +3,7 @@ import {
   benchmarkReturn,
   bondRoundReturn,
   checkAllocation,
+  MARGIN_VIOLATION,
   type Curve,
   type EpisodeFile,
   type FundState,
@@ -79,56 +80,59 @@ describe("resolveFundRound: basics", () => {
   });
 });
 
-describe("resolveFundRound: margin", () => {
-  // The same 30y selloff, but with VIX spiking to 80, so haircuts quadruple.
-  const spike = makeWindow([
+describe("resolveFundRound: margin (collateral pool)", () => {
+  const rally30 = makeWindow([
     { date: "2023-01-02", curve: c0, vix: 20 },
-    { date: "2023-02-15", curve: bump(c0, "30y", 60), vix: 80 },
-    { date: "2023-04-03", curve: bump(c0, "30y", 20), vix: 40 },
-  ]);
-  const rallySpike = makeWindow([
-    { date: "2023-01-02", curve: c0, vix: 20 },
-    { date: "2023-02-15", curve: bump(c0, "30y", -60), vix: 80 },
-    { date: "2023-04-03", curve: bump(c0, "30y", -20), vix: 40 },
+    { date: "2023-02-15", curve: bump(c0, "30y", -60), vix: 35 },
+    { date: "2023-04-03", curve: bump(c0, "30y", -20), vix: 30 },
   ]);
 
-  it("finances the bond book at a haircut, so a levered pension meets an ordinary selloff from its cash", () => {
+  it("never calls bonds owned outright", () => {
+    const r = resolveFundRound({ fund: fund("pension", 100e6), members: [{ sleeve: sleeve("a", 100e6), target: W({ w30: 1 }) }], window: selloff });
+    expect(r.margin.buffer).toBeCloseTo(0, 6);
+    expect(r.margin.variationMargin).toBe(0);
+    expect(r.margin.met).toBe(true);
+  });
+
+  it("calls a levered pension with no cash or 2y notes, sells 30s, and charges 35 points", () => {
     const r = resolveFundRound({ fund: fund("pension", 100e6), members: [{ sleeve: sleeve("a", 100e6), target: W({ w30: 1.5 }) }], window: selloff });
-    // Buffer: capital less a 4% haircut on $150M of 30s.
-    expect(r.margin.buffer).toBeCloseTo(100e6 - 0.04 * 150e6, 0);
+    // $50M of 30s financed in repo at a 4% haircut, with nothing to post it from.
+    expect(r.margin.buffer).toBeCloseTo(-0.04 * 50e6, 0);
     expect(r.margin.worstDate).toBe("2023-02-15");
-    // The call is the bond loss plus the haircut rising with VIX 20 -> 35.
-    expect(r.margin.variationMargin).toBeGreaterThan(0.04 * 0.75 * 150e6);
+    expect(r.margin.met).toBe(false);
+    expect(r.margin.penaltyPoints).toBeCloseTo(35, 10);
+    expect(r.margin.forcedFractions.w30).toBeGreaterThan(0);
+    expect(r.members[0]!.forcedSaleCostUsd).toBeGreaterThan(0);
+    expect(r.blowUp).toBeNull();
+  });
+
+  it("meets the same selloff from a 2y buffer", () => {
+    const r = resolveFundRound({ fund: fund("pension", 100e6), members: [{ sleeve: sleeve("a", 100e6), target: W({ w2: 0.1, w30: 1.4 }) }], window: selloff });
+    // 2y at 99% of value, less a 4% haircut on the $50M of 30s financed.
+    expect(r.margin.buffer).toBeCloseTo(0.99 * 10e6 - 0.04 * 50e6, 0);
+    // Only the financed 30s are called: 50/140 of the 30y loss, plus haircuts rising with VIX.
+    expect(r.margin.variationMargin).toBeGreaterThan(4e6);
     expect(r.margin.met).toBe(true);
     expect(r.penaltyPoints).toBe(0);
   });
 
-  it("calls a heavily levered book when haircuts jump in stress, sells 30s, and charges 60 points", () => {
-    const r = resolveFundRound({ fund: fund("macro", 100e6), members: [{ sleeve: sleeve("a", 100e6), target: W({ w30: 5 }) }], window: spike });
-    expect(r.margin.buffer).toBeCloseTo(100e6 - 0.04 * 500e6, 0);
-    expect(r.margin.met).toBe(false);
-    expect(r.margin.penaltyPoints).toBeCloseTo(60, 10);
-    expect(r.margin.forcedFractions.w30).toBeGreaterThan(0);
-    // Selling releases the haircut at the peak: 16% of $500M.
-    expect(r.margin.liquidationValue).toBeCloseTo(0.16 * 500e6, 0);
-    expect(r.members[0]!.forcedSaleCostUsd).toBeGreaterThan(0);
-  });
-
-  it("calls short bond books the same way as long ones", () => {
-    const r = resolveFundRound({ fund: fund("macro", 100e6), members: [{ sleeve: sleeve("a", 100e6), target: W({ w30: -5 }) }], window: rallySpike });
-    expect(r.margin.met).toBe(false);
-    expect(r.margin.forcedFractions.w30).toBeGreaterThan(0);
+  it("calls short positions on a rally", () => {
+    const r = resolveFundRound({ fund: fund("macro", 100e6), members: [{ sleeve: sleeve("a", 100e6), target: W({ w30: -1.6 }) }], window: rally30 });
+    expect(r.margin.buffer).toBeCloseTo(100e6 - 0.04 * 160e6, 0);
+    expect(r.margin.variationMargin).toBeGreaterThan(0.006 * 15 * 160e6);
+    expect(r.margin.met).toBe(true);
   });
 
   it("pools margin across a team: one member's spare cash covers another's call", () => {
-    const levered = { sleeve: sleeve("levered", 50e6), target: W({ w30: 5 }) };
-    const solo = resolveFundRound({ fund: fund("macro", 50e6), members: [levered], window: spike });
+    const levered = { sleeve: sleeve("levered", 50e6), target: W({ w30: 1.5 }) };
+    const solo = resolveFundRound({ fund: fund("pension", 50e6), members: [levered], window: selloff });
     expect(solo.margin.met).toBe(false);
     const team = resolveFundRound({
-      fund: fund("macro", 100e6),
+      fund: fund("pension", 100e6),
       members: [levered, { sleeve: sleeve("cash-heavy", 50e6), target: NO_POSITIONS }],
-      window: spike,
+      window: selloff,
     });
+    expect(team.margin.buffer).toBeGreaterThan(20e6);
     expect(team.margin.met).toBe(true);
   });
 });
@@ -201,10 +205,17 @@ describe("benchmarks and mandates", () => {
     const dv01 = checkAllocation("macro", W({ w10: 5 }), 100e6, c0);
     expect(dv01.ok).toBe(false);
     expect(dv01.violations.some((v) => v.startsWith("DV01"))).toBe(true);
-    // Bonds are financed in repo at a haircut, so a full bond book still leaves cash for futures margin.
+    // A full bond book leaves no cash for futures margin.
     const im = checkAllocation("macro", W({ w30: 1, equityFutures: 2 }), 100e6, c0);
-    expect(im.violations).not.toContain("not enough cash to post initial margin");
+    expect(im.violations).toContain(MARGIN_VIOLATION);
     expect(im.initialMargin).toBeCloseTo(16e6, 0);
+    // Leverage needs a buffer, and the check reports how far yields can rise before a call.
+    expect(checkAllocation("pension", W({ w30: 1.5 }), 100e6, c0).violations).toContain(MARGIN_VIOLATION);
+    const buffered = checkAllocation("pension", W({ w2: 0.1, w30: 1.4 }), 100e6, c0);
+    expect(buffered.ok).toBe(true);
+    expect(buffered.bufferBp).toBeGreaterThan(60);
+    expect(buffered.bufferBp).toBeLessThan(150);
+    expect(checkAllocation("pension", W({ w30: 1 }), 100e6, c0).bufferBp).toBe(Number.POSITIVE_INFINITY);
   });
 });
 

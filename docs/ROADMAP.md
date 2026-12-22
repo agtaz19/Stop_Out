@@ -69,8 +69,8 @@ v1 simplifications to revisit in calibration: the tail impact persists for the w
 - [x] Surveillance scaled with the fund count: a chance test on every pairwise monitor at a false-flag budget, copy timing on active positions with a size match, and auction rings tested across a session's auctions
 - [x] Each preset simulated
 - [x] Preflight: rehearse a facilitator's plan with bots and warn about harsh rounds, weak auctions, and noisy thresholds
-- [x] Locked-rule findings decided: bonds financed in repo at VIX-scaled haircuts, and the drawdown stop measured on active return at $3\tau$
-- [ ] Decide whether margin calls should reach bond leverage within the mandate limits (docs/CALIBRATION.md), then tune τ, $s_0$, κ, η, and the penalty frequencies
+- [x] Locked-rule findings decided: a collateral pool for margin (bonds beyond capital and shorts financed at VIX-scaled haircuts, buffered by cash and 2y notes), and the drawdown stop measured on active return at $3\tau$
+- [ ] Tune τ, $s_0$, κ, η, and the penalty frequencies
 - [ ] Rerun on curated episodes once phase 8 has built them
 
 ## Phase 4: server

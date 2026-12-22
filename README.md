@@ -136,7 +136,7 @@ $$\text{cost}_{\text{bp}} = h\,m_r + \eta \sqrt{\frac{Q\,m_r}{V}}, \qquad m_r = 
 
 In calm markets ($m = 1$), a large fund buying $500M of 10s pays about 6.5bp, and a small fund buying $10M pays about 2.2bp. The stress multiplier $m$ makes trading realistically expensive in a panic, up to 4× at a VIX of 80.
 
-**Initial margin and repo haircuts:** S&P futures need 8% of notional and each steepener leg 2%, posted in cash. Bond positions, long or short, are financed in repo at a haircut of 1% (2y), 2% (10y), or 4% (30y) when VIX is 20 or below, rising in proportion to VIX up to four times those rates. The phone blocks allocations whose haircuts and initial margin exceed capital.
+**Collateral pool:** a fund's capital buys its bonds outright, and bonds owned outright are pledged to its hedge: they post no margin and are never called. Long bonds beyond capital are financed in repo (the longest maturity first) and short positions are borrowed; both post a haircut of 1% (2y), 2% (10y), or 4% (30y) when VIX is 20 or below, rising in proportion to VIX up to four times those rates. S&P futures need 8% of notional and each steepener leg 2%. All of this margin comes from the fund's buffer: cash not spent on bonds plus 2y notes it owns outright. A levered fund therefore decides how much buffer to keep, as pension funds do. The phone blocks a book whose buffer cannot cover its margin and shows how many basis points of yield move the buffer absorbs.
 
 **Drawdown stop** (checked on round-end marks): a position whose return against its benchmark ends a round $3\tau$ below its peak (18% macro, 6% bank, 9% pension, 4.5% balanced) can deploy only half its capital the next round, and the fund loses 20 points. The app calls this the drawdown stop so it is not confused with the auction stop-out yield. It is measured on each share's active return index, which compounds the share's return less the benchmark's, so losses the mandate forces on a player do not trigger it and capital moves between members cannot reset or dodge it. That position is a team member's share, or a solo player's whole fund. On a team, the freed half goes to the desk head.
 
@@ -146,7 +146,7 @@ In calm markets ($m = 1$), a large fund buying $500M of 10s pays about 6.5bp, an
 | --- | --- | --- | --- | --- | --- |
 | Macro fund | 30% | Cash | Gross ≤ 500%, DV01 ≤ $300k per $100M, equity ±200% | None | 6.0% |
 | Bank treasury | 20% | 70% 2y / 30% 10y | Long-only bonds ≤ 100%, no equity, DV01 ≤ $100k per $100M; AFS or HTM accounting | Deposit run: chance rises with hidden HTM losses; 20% withdrawn | 2.0% |
-| Pension (LDI) | 20% | Liability (30y-like) | Bonds ≤ 150% via repo, equity ≤ 50% | Collateral call at the window's worst point; a shortfall beyond the cash left after haircuts forces a sale | 3.0% |
+| Pension (LDI) | 20% | Liability (30y-like) | Bonds ≤ 150% via repo, equity ≤ 50% | Collateral call at the window's worst point on bonds held beyond capital; a shortfall beyond the cash and 2y buffer forces a sale | 3.0% |
 | Balanced 60/40 | 30% | 60% S&P / 40% 10y | Long-only, ±20pp per weight | None | 1.5% |
 
 The phone client enforces limits as the player types, and the server validates them again at lock.
@@ -388,6 +388,7 @@ risk:
   drawdown_stop_capital_cut: 0.50
   initial_margin: { spx_fut: 0.08, steepener_leg: 0.02 }
   repo_haircuts: { ust2y: 0.01, ust10y: 0.02, ust30y: 0.04 }   # at VIX <= 20; scaled by the stress multiplier
+  margin_buffer: cash_and_outright_2y   # longs beyond capital and shorts post haircuts from it
   margin_check: worst_point     # daily path inside the window
   margin_shortfall_penalty: { base: 20, vix_base: 20, max_multiple: 3 }
   blow_up: { fund_drawdown: 0.35, penalty: 100, relaunch_seed: 0.25, retier: true }
@@ -468,19 +469,19 @@ Negative cash pays the bill rate plus the tier's repo spread. Trading cost is ch
 
 **Risk budget by window length.** $\tau_{\text{role},r} = \tau_{\text{role}}\sqrt{\Delta t_r / 0.25}$, so a 7-day window and a 9-month window carry equal weight.
 
-**Margin calls** (pooled at the fund level; checked at each window's worst point from the daily path). Variation margin is
+**Margin calls** (pooled at the fund level; checked at each window's worst point from the daily path). Capital buys long bonds outright; longs beyond capital, $N^{\text{repo}}_i$, are financed in repo from the 30y down, and shorts $N^{\text{short}}_i$ are borrowed. The buffer at the open is free cash plus outright 2y notes at their repo value, less haircuts and initial margin:
 
-$$M = \max\!\big(0, -\text{P\&L}_{\text{futures}}\big) + \max\!\big(0, -\text{P\&L}_{\text{bonds}}\big) + K\sum_i \big(h_i(\text{VIX}_t) - h_i(\text{VIX}_0)\big)\lvert w_i\rvert$$
+$$B = C_{\text{free}} + \big(1 - h_2(\text{VIX}_0)\big)N^{\text{out}}_2 - \sum_i h_i(\text{VIX}_0)\big(N^{\text{repo}}_i + N^{\text{short}}_i\big) - \text{IM}, \qquad h_i(\text{VIX}) = h_i^0 \cdot m(\text{VIX})$$
 
-taken at the day of the path where it is largest. The whole bond book is financed in repo, long or short, and the fund keeps its cash, so the buffer is capital less the haircuts and initial margin posted at the open:
+with $h^0 = 1\%, 2\%, 4\%$ for the 2y, 10y, and 30y and $m$ the stress multiplier. Short-sale proceeds stay with the lender and are not part of $C_{\text{free}}$. The call on day $t$ is
 
-$$B = K\Big(1 - \sum_i h_i(\text{VIX}_0)\,\lvert w_i\rvert\Big) - \text{IM}, \qquad h_i(\text{VIX}) = h_i^0 \cdot m(\text{VIX})$$
+$$M_t = \max\!\big(0, -\text{P\&L}^{\text{fut}}_t\big) + \max\!\Big(0, -\sum_i \tfrac{N^{\text{repo}}_i}{N^{\text{long}}_i}\,\text{P\&L}^{\text{long}}_{i,t} - \sum_i \text{P\&L}^{\text{short}}_{i,t}\Big) + \Delta H_t + \Delta C_t$$
 
-with $h^0 = 1\%, 2\%, 4\%$ for the 2y, 10y, and 30y and $m$ the stress multiplier. Closing a position releases its margin, at the peak haircut for bonds. If $M \le B$, the call is met with no penalty. If $M > B$, the engine closes futures and the steepener, then sells bonds from the longest maturity down, at worst-point prices with triple costs, and the fund loses
+where $\Delta H_t$ is the rise in haircuts since the open and $\Delta C_t$ the fall in the 2y collateral's value, each counted only when positive. $M$ is the largest $M_t$ in the window. Selling an outright bond raises its value; closing a financed or short position releases its haircut at the window's peak VIX. If $M \le B$, the call is met with no penalty. If $M > B$, the engine closes futures and the steepener, then sells bonds from the longest maturity down, at worst-point prices with triple costs, and the fund loses
 
 $$20 \cdot \min\!\big(3,\; \max(1,\; \text{VIX}^{\max}_r / 20)\big) \text{ points}$$
 
-The phone shows a margin stress test before submission: the cash needed under yields ±25bp × $m$ with the S&P −5% × $m$, against the buffer.
+The phone shows the buffer's capacity before submission, as the parallel move in yields (in the direction that hurts the book) it absorbs at today's VIX, next to a stress test of the cash needed under yields ±25bp × $m$ with the S&P −5% × $m$.
 
 **Bank deposit run.** Bond purchases are tagged AFS (marked to market) or HTM (accrued, not sellable voluntarily). The bank is scored on book return. Each round, a run happens with
 
@@ -488,7 +489,7 @@ $$p_{\text{run}} = \min\!\Big(0.50,\; 0.05 + 2\max\!\big(0, -U/K\big)\Big)$$
 
 where $U$ is the unrealized HTM loss; a run is certain in the 2023 episode. A run withdraws 20% of capital, paid from cash, then AFS, then HTM, which realizes losses. All HTM is marked to market at the final reveal.
 
-**Pension.** Liabilities have duration 16 and convexity 350 on the 30y yield, and excess return is asset return minus liability return. Repo-financed bonds post margin under the general margin rule. Liabilities are discounted on Treasuries in v1; a corporate credit spread waits for a licensed data source (v2).
+**Pension.** Liabilities have duration 16 and convexity 350 on the 30y yield, and excess return is asset return minus liability return. Bonds held beyond capital are repo-financed and post margin under the collateral pool rule, which is how the 2022 UK pension collateral spiral works in the game. Liabilities are discounted on Treasuries in v1; a corporate credit spread waits for a licensed data source (v2).
 
 **Fund blow-up and relaunch.** A fund blows up if its fund-level return index ends a round 35% or more below its peak, or if a margin shortfall exceeds what it could raise by selling everything at worst-point prices. Positions are liquidated at worst-point prices with triple costs, investors redeem the rest, and the same players relaunch next round as Fund II with 25% of the original starting capital and the same mandate. The tier is recalculated from the new size. The blow-up round counts at its actual return, the fund loses 100 points, and Fund II is scored normally from the next round. Players are never eliminated, blown-up funds stay award-eligible, and the shared monitor reports the liquidation without naming the fund until the final reveal.
 

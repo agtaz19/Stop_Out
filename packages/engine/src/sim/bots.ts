@@ -4,7 +4,7 @@ import { type BidContext, dealerObligation, maxFeasibleAward, type PlayerAuction
 import { benchmarkWeights } from "../agents/houseFunds.ts";
 import type { Curve } from "../pricing/curve.ts";
 import type { SleeveWeights } from "../pricing/instruments.ts";
-import { checkAllocation, type Role } from "../roles/mandates.ts";
+import { checkAllocation, MANDATES, MARGIN_VIOLATION, type Role } from "../roles/mandates.ts";
 import type { Tier } from "../risk/limits.ts";
 
 /**
@@ -36,6 +36,8 @@ export interface BotView {
   /** The informed bot's read of this round's 10y direction: +1 up, -1 down. */
   signal: 1 | -1;
   rng: Rng;
+  /** Trading-cost stress multiplier at the open (VIX / 20, from 1 to 4); haircuts scale with it. Default 1. */
+  stress?: number;
 }
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
@@ -93,23 +95,74 @@ export function styleNoise(role: Role, rng: Rng): SleeveWeights {
   }
 }
 
+/**
+ * The parallel rise in yields, in bp, a bot's margin buffer is sized for.
+ * Gamblers run thin buffers; everyone else sizes for a large selloff, as
+ * pension funds have since 2022.
+ */
+export function bufferTargetBp(s: Strategy, rng: Rng): number {
+  return s === "gambler" ? rng.uniform(20, 70) : rng.uniform(80, 250);
+}
+
 /** A member's target: the strategy's tilt plus member-level noise and style, scaled back until it fits the mandate. */
 export function botTarget(s: Strategy, v: BotView, capital: number, memberNoise: number): SleeveWeights {
   if (s === "passive") return benchmarkWeights(v.role);
   const t = clamp(strategyTilt(s, v) + memberNoise, -1, 1);
-  return fixedTiltTarget(v.role, t, capital, v.curve, v.rng, s === "gambler", styleNoise(v.role, v.rng));
+  return fixedTiltTarget(v.role, t, capital, v.curve, v.rng, s === "gambler", styleNoise(v.role, v.rng), bufferTargetBp(s, v.rng), v.stress ?? 1);
 }
 
-/** The weights for tilt t (plus an optional style), scaled back until they fit the mandate. */
-export function fixedTiltTarget(role: Role, tilt: number, capital: number, curve: Curve, rng: Rng, gamble = false, style: SleeveWeights = NONE): SleeveWeights {
+/**
+ * The weights for tilt t (plus an optional style), scaled back until they
+ * fit the mandate, with 2y notes added as margin collateral when the book
+ * needs a buffer of `bufferBp`.
+ */
+export function fixedTiltTarget(
+  role: Role,
+  tilt: number,
+  capital: number,
+  curve: Curve,
+  rng: Rng,
+  gamble = false,
+  style: SleeveWeights = NONE,
+  bufferBp = 0,
+  stress = 1,
+): SleeveWeights {
   const bench = benchmarkWeights(role);
   const base = tiltWeights(role, tilt, gamble, rng);
   for (let i = 0, f = 1; i < 14; i += 1, f *= 0.8) {
     const w = { ...NONE };
     for (const k of Object.keys(w) as (keyof SleeveWeights)[]) w[k] = bench[k] + f * (base[k] - bench[k] + style[k]);
-    if (checkAllocation(role, w, capital, curve).ok) return w;
+    const c = checkAllocation(role, w, capital, curve, stress);
+    if (c.ok && c.bufferBp >= bufferBp) return w;
+    if (c.violations.every((v) => v === MARGIN_VIOLATION)) {
+      const buffered = withBuffer(role, w, capital, curve, bufferBp, stress);
+      if (buffered) return buffered;
+    }
   }
   return bench;
+}
+
+/**
+ * Move weight into 2y notes, 2 points at a time and out of the longest
+ * holding once the bond limit binds, until the book can be margined and its
+ * buffer absorbs `bufferBp`. Null when the mandate does not allow it.
+ */
+export function withBuffer(role: Role, w: SleeveWeights, capital: number, curve: Curve, bufferBp: number, stress = 1): SleeveWeights | null {
+  const m = MANDATES[role];
+  const bondCap = m.repo ? m.bondsMax : Math.min(m.bondsMax, 1);
+  const x = { ...w };
+  for (let i = 0; i < 60; i += 1) {
+    const c = checkAllocation(role, x, capital, curve, stress);
+    if (c.ok && c.bufferBp >= bufferBp) return x;
+    if (c.violations.some((v) => v !== MARGIN_VIOLATION)) return null;
+    x.w2 += 0.02;
+    if (x.w2 + x.w10 + x.w30 > bondCap + 1e-12) {
+      const k = x.w30 > 0 ? "w30" : x.w10 > 0 ? "w10" : null;
+      if (k === null) return null;
+      x[k] = Math.max(0, x[k] - 0.02);
+    }
+  }
+  return null;
 }
 
 /**

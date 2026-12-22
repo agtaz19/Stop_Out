@@ -5,7 +5,7 @@ import type { MarketWindow } from "../market/window.ts";
 import { cleanPrice } from "../pricing/bond.ts";
 import type { Curve } from "../pricing/curve.ts";
 import type { SleeveWeights } from "../pricing/instruments.ts";
-import { checkAllocation, MANDATES, type Role } from "../roles/mandates.ts";
+import { checkAllocation, MANDATES, MARGIN_VIOLATION, type Role } from "../roles/mandates.ts";
 import type { Tier } from "../risk/limits.ts";
 import type { SleeveState } from "../round/resolveFund.ts";
 import { type AuctionResult, type BidderClass, clearAuction, type CompetitiveBid } from "./clear.ts";
@@ -112,8 +112,7 @@ export function fillBreaches(role: Role, holdings: SleeveWeights, size: number, 
   if (m.grossMax !== null && after.gross > m.grossMax + 1e-12 && after.gross > before.gross) {
     v.push(`gross exposure ${after.gross.toFixed(2)}x exceeds ${m.grossMax}x`);
   }
-  const imMsg = "not enough cash to post initial margin";
-  if (after.violations.includes(imMsg) && !before.violations.includes(imMsg)) v.push(imMsg);
+  if (after.violations.includes(MARGIN_VIOLATION) && after.marginBuffer < before.marginBuffer) v.push(MARGIN_VIOLATION);
   return v;
 }
 

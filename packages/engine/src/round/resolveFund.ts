@@ -15,7 +15,8 @@ import {
   relaunch,
   type Tier,
 } from "../risk/limits.ts";
-import { assessMarginCall, bufferUsd, haircutRate, initialMarginUsd, REPO_HAIRCUT, variationMarginUsd } from "../risk/margin.ts";
+import { assessMarginCall, initialMarginUsd, REPO_HAIRCUT } from "../risk/margin.ts";
+import { BOND_KEYS, type BondKey, collateralLayout, marginBuffer, marginCallAt, saleCapacity, zeroNotionals } from "../risk/collateral.ts";
 import { normalizedExcess } from "../scoring/fundScore.ts";
 import { type Award, awardedSleeve } from "../auctions/roundAuction.ts";
 
@@ -167,8 +168,8 @@ function pnlOnDay(w: SleeveWeights, K: number, win: MarketWindow, day: MarketDay
  * 0. Land auction awards at the stop-out, valued at the secondary 10y.
  * 1. Apply each member's target (halved after a drawdown stop) and charge
  *    trading costs on the change from drifted weights.
- * 2. Mark every day of the window; take the fund's worst variation margin,
- *    pooled across members, against the pooled buffer.
+ * 2. Mark every day of the window; take the fund's worst margin call,
+ *    pooled across members, against the collateral pool's buffer.
  * 3. On a shortfall, close futures and the steepener, then sell bonds from
  *    the longest maturity down, at worst-point prices with triple costs.
  * 4. Price the round, update return indices, apply drawdown stops, test for
@@ -207,42 +208,56 @@ export function resolveFundRound(input: FundRoundInput): FundRoundResult {
         }),
       0,
     );
-    const cash = 1 - applied.w2 - applied.w10 - applied.w30;
     const im = initialMarginUsd(applied.equityFutures * K, steepenerLegNotionals(applied.steepener, K, start.curve));
-    return { original, sleeve, applied, K, tradingCost, cash, im, awardGain: entry.gainUsd };
+    return { original, sleeve, applied, K, tradingCost, im, awardGain: entry.gainUsd };
   });
 
-  // 2. Pooled margin at the worst point of the path. The whole bond book is
-  // financed in repo at a haircut and the fund keeps its cash, so the buffer
-  // is capital less haircuts and initial margin; haircuts rise with VIX.
-  const BONDS = ["w2", "w10", "w30"] as const;
-  const bondNotional = (key: (typeof BONDS)[number]) => members.reduce((s, m) => s + Math.abs(m.applied[key]) * m.K, 0);
-  const haircutsAt = (stress: number) => BONDS.reduce((s, k) => s + haircutRate(p.repoHaircut[k], stress) * bondNotional(k), 0);
+  // 2. Pooled margin at the worst point of the path, on the collateral pool:
+  // capital buys long bonds outright, longs beyond capital are financed in
+  // repo (longest first) and shorts are borrowed, both at VIX-scaled
+  // haircuts. The buffer is free cash plus unencumbered 2y notes, less
+  // haircuts and initial margin.
+  const long = zeroNotionals();
+  const short = zeroNotionals();
+  for (const m of members) {
+    for (const k of BOND_KEYS) {
+      long[k] += Math.max(0, m.applied[k]) * m.K;
+      short[k] += Math.max(0, -m.applied[k]) * m.K;
+    }
+  }
   const capitalTotal = members.reduce((s, m) => s + m.K, 0);
   const imTotal = members.reduce((s, m) => s + m.im, 0);
-  const haircutsStart = haircutsAt(startStress);
-  const buffer = bufferUsd(capitalTotal, haircutsStart, imTotal);
+  const layout = collateralLayout(long, short, capitalTotal);
+  const buffer = marginBuffer(layout, imTotal, startStress, p.repoHaircut);
 
   let worstDay: MarketDay | null = null;
   let worstM = 0;
   for (const day of win.days.slice(1)) {
-    let fut = 0, bonds = 0;
+    let fut = 0;
+    const bonds = { long: zeroNotionals(), short: zeroNotionals() };
     for (const m of members) {
       const pnl = pnlOnDay(m.applied, m.K, win, day);
       fut += pnl.equityFutures + pnl.steepener;
-      bonds += pnl.bonds.w2 + pnl.bonds.w10 + pnl.bonds.w30;
+      for (const k of BOND_KEYS) {
+        if (m.applied[k] > 0) bonds.long[k] += pnl.bonds[k];
+        else if (m.applied[k] < 0) bonds.short[k] += pnl.bonds[k];
+      }
     }
-    const M = variationMarginUsd(fut, bonds, haircutsAt(stressMultiplier(day.vix)) - haircutsStart);
+    const M = marginCallAt(layout, fut, bonds, startStress, stressMultiplier(day.vix), p.repoHaircut);
     if (M > worstM) {
       worstM = M;
       worstDay = day;
     }
   }
   const call = assessMarginCall(worstM, buffer, vixPeak);
+  // A book that cannot post its margin at the open is called at the open.
+  if (call.shortfall > 0 && worstDay === null) worstDay = win.days[0] ?? null;
 
-  // 3. Forced sales to cover a shortfall: closing a position releases the
-  // margin posted on it (initial margin, or the haircut at the window's peak).
-  const bondSaleCapacity = (key: (typeof BONDS)[number]) => haircutRate(p.repoHaircut[key], forcedStress) * bondNotional(key);
+  // 3. Forced sales to cover a shortfall: close futures and the steepener,
+  // then sell bonds from the longest maturity down. Selling an outright bond
+  // raises its value; closing a financed or short position releases its
+  // haircut at the window's peak.
+  const bondSaleCapacity = (key: BondKey) => saleCapacity(layout, key, forcedStress, p.repoHaircut);
   const liquidationValue = imTotal + BOND_SALE_ORDER.reduce((s, k) => s + bondSaleCapacity(k), 0);
   const forced: Partial<Record<Instrument, number>> = {};
   if (call.shortfall > 0) {

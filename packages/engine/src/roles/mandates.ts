@@ -1,7 +1,8 @@
 import { dv01PerDollar, modifiedDuration } from "../pricing/bond.ts";
 import { type Curve, TENORS } from "../pricing/curve.ts";
 import { type SleeveWeights, steepenerLegDv01 } from "../pricing/instruments.ts";
-import { initialMarginUsd, legNotionalFromDv01, REPO_HAIRCUT } from "../risk/margin.ts";
+import { initialMarginUsd, legNotionalFromDv01 } from "../risk/margin.ts";
+import { bufferCapacityBp, collateralLayout, marginBuffer } from "../risk/collateral.ts";
 
 export type Role = "macro" | "bank" | "pension" | "balanced";
 
@@ -49,17 +50,24 @@ export interface AllocationCheck {
   dv01Per100M: number;
   gross: number;
   initialMargin: number;
+  /** Collateral pool buffer at the open, in dollars (negative: the book cannot be margined). */
+  marginBuffer: number;
+  /** Parallel rise in yields, in bp, the buffer absorbs at a constant VIX (Infinity when a rise costs nothing). */
+  bufferBp: number;
 }
+
+/** Shown when cash and 2y notes cannot cover haircuts and initial margin. */
+export const MARGIN_VIOLATION = "not enough cash or 2y notes to post margin";
 
 const pct = (x: number): string => `${Math.round(x * 100)}%`;
 
 /**
  * Validate a sleeve allocation against its role's limits and the initial
- * margin rule (capital less repo haircuts at a calm VIX must cover initial
- * margin). The phone runs this
+ * collateral pool (cash and unencumbered 2y notes must cover repo haircuts
+ * and initial margin at the given stress multiplier). The phone runs this
  * as the player types and the server runs it again at lock.
  */
-export function checkAllocation(role: Role, w: SleeveWeights, capital: number, curve: Curve): AllocationCheck {
+export function checkAllocation(role: Role, w: SleeveWeights, capital: number, curve: Curve, stress = 1): AllocationCheck {
   const m = MANDATES[role];
   const v: string[] = [];
   const bonds = w.w2 + w.w10 + w.w30;
@@ -91,10 +99,19 @@ export function checkAllocation(role: Role, w: SleeveWeights, capital: number, c
   if (m.grossMax !== null && gross > m.grossMax + 1e-12) v.push(`gross exposure ${gross.toFixed(2)}x exceeds ${m.grossMax}x`);
 
   const initialMargin = initialMarginUsd(w.equityFutures * capital, legs);
-  const haircuts = capital * (REPO_HAIRCUT.w2 * Math.abs(w.w2) + REPO_HAIRCUT.w10 * Math.abs(w.w10) + REPO_HAIRCUT.w30 * Math.abs(w.w30));
-  if (initialMargin > 0 && capital - haircuts < initialMargin - 1e-6) v.push("not enough cash to post initial margin");
+  const side = (sign: 1 | -1) => ({
+    w2: Math.max(0, sign * w.w2) * capital, w10: Math.max(0, sign * w.w10) * capital, w30: Math.max(0, sign * w.w30) * capital,
+  });
+  const layout = collateralLayout(side(1), side(-1), capital);
+  const buffer = marginBuffer(layout, initialMargin, stress);
+  if (buffer < -1e-6) v.push(MARGIN_VIOLATION);
+  const bufferBp = bufferCapacityBp(layout, buffer, {
+    w2: dv01PerDollar(curve["2y"], TENORS["2y"], curve["2y"]),
+    w10: dv01PerDollar(curve["10y"], TENORS["10y"], curve["10y"]),
+    w30: dv01PerDollar(curve["30y"], TENORS["30y"], curve["30y"]),
+  });
 
-  return { ok: v.length === 0, violations: v, dv01Per100M, gross, initialMargin };
+  return { ok: v.length === 0, violations: v, dv01Per100M, gross, initialMargin, marginBuffer: buffer, bufferBp };
 }
 
 /** Notionals of the steepener's 2y and 10y legs (empty when no steepener). */

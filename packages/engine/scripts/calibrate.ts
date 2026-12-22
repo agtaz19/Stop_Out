@@ -16,7 +16,7 @@ declare const console: { log(...args: unknown[]): void };
 const quick = process.argv.includes("--quick");
 const SIZES: Array<[players: number, sessions: number]> = quick
   ? [[12, 6], [60, 6], [300, 2]]
-  : [[12, 40], [30, 30], [60, 30], [100, 20], [300, 8], [1000, 2]];
+  : [[12, 80], [30, 30], [60, 30], [100, 20], [300, 8], [1000, 4]];
 const PLANT = { mirrorPairs: 1, copyPairs: 1, auctionRings: 1 };
 
 const f = (x: number, d = 2) => (Number.isFinite(x) ? x.toFixed(d) : "n/a");

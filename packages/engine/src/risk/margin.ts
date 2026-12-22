@@ -13,32 +13,15 @@ export function legNotionalFromDv01(dv01: number, modifiedDuration: number): num
 
 /**
  * Repo haircuts by tenor at a VIX of 20 or below (spec: Engine spec, Margin
- * calls and stop-outs). Bond positions, long or short, are financed in repo
- * and the fund keeps the cash; the haircut is the margin it posts. Haircuts
- * scale with the same VIX multiplier as trading costs, so they rise in stress.
+ * calls and stop-outs), posted on long bonds financed in repo and on short
+ * positions. They scale with the same VIX multiplier as trading costs, so
+ * they rise in stress. See `collateral.ts` for the collateral pool.
  */
 export const REPO_HAIRCUT: Readonly<Record<"w2" | "w10" | "w30", number>> = { w2: 0.01, w10: 0.02, w30: 0.04 };
 
 /** Haircut rate on one tenor at a given stress multiplier (see `stressMultiplier`). */
 export function haircutRate(base: number, stress: number): number {
   return base * stress;
-}
-
-/**
- * Variation margin at a point of the path: any loss on futures and the
- * steepener, any loss on the bond book (long or short, all of it financed),
- * and any rise in haircuts since the round opened.
- */
-export function variationMarginUsd(futuresPnl: number, bondPnl: number, haircutIncreaseUsd = 0): number {
-  return Math.max(0, -futuresPnl) + Math.max(0, -bondPnl) + Math.max(0, haircutIncreaseUsd);
-}
-
-/**
- * Liquidity buffer: capital less the haircuts posted on the bond book and
- * the initial margin posted on futures and the steepener.
- */
-export function bufferUsd(capital: number, haircutsUsd: number, initialMargin: number): number {
-  return Math.max(0, capital - haircutsUsd - initialMargin);
 }
 
 /** Margin shortfall penalty in points: 20 x min(3, max(1, peak VIX / 20)). */

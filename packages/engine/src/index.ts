@@ -33,6 +33,7 @@ export * from "./scoring/fundScore.ts";
 export * from "./scenario/synthetic.ts";
 export * from "./scenario/plan.ts";
 export * from "./surveillance/scaling.ts";
+export * from "./risk/collateral.ts";
 export * from "./sim/bots.ts";
 export * from "./sim/regimes.ts";
 export * from "./sim/runSession.ts";

@@ -4,6 +4,7 @@ import type { AgentMarketState } from "../agents/auctionAgents.ts";
 import { maxFeasibleAward, type PlayerAuctionBid } from "../auctions/roundAuction.ts";
 import { assignHouseFunds, benchmarkWeights, houseFundCount, houseFundTarget, type HouseStrategy } from "../agents/houseFunds.ts";
 import { type EpisodeFile, type MarketWindow, windowEnd, windowStart } from "../market/window.ts";
+import { stressMultiplier } from "../pricing/costs.ts";
 import type { SleeveWeights } from "../pricing/instruments.ts";
 import type { Role } from "../roles/mandates.ts";
 import type { Tier } from "../risk/limits.ts";
@@ -351,6 +352,7 @@ export function simulateSession(cfg: SimConfig): SessionMetrics {
         dtYears: window.dtYears,
         signal: rng.next() < accuracy ? truth : (-truth as 1 | -1),
         rng,
+        stress: stressMultiplier(windowStart(window).vix),
       };
       const leader = copied.get(f.fundId);
       const allocations: Record<string, SleeveWeights> = {};
