@@ -7,7 +7,11 @@ import { bufferCapacityBp, collateralLayout, marginBuffer } from "../risk/collat
 export type Role = "macro" | "bank" | "pension" | "balanced";
 
 export interface Mandate {
-  /** Risk budget tau per 3-month round. */
+  /**
+   * Risk budget tau per 3-month round: about 55% of the active risk of the
+   * largest duration bet the role's limits allow (docs/CALIBRATION.md), so an
+   * equal share of each role's room ranks equally.
+   */
   tau: number;
   grossMax: number | null;
   /** DV01 limit per $100M of capital, in dollars. */
@@ -30,15 +34,15 @@ export const MANDATES: Readonly<Record<Role, Mandate>> = {
     equityRange: [-2, 2], steepener: true, repo: true,
   },
   bank: {
-    tau: 0.02, grossMax: null, dv01Per100M: 100_000, bondsMax: 1, allowShortBonds: false,
+    tau: 0.01, grossMax: null, dv01Per100M: 100_000, bondsMax: 1, allowShortBonds: false,
     equityRange: [0, 0], steepener: false, repo: false,
   },
   pension: {
-    tau: 0.03, grossMax: null, dv01Per100M: null, bondsMax: 1.5, allowShortBonds: false,
+    tau: 0.0175, grossMax: null, dv01Per100M: null, bondsMax: 1.5, allowShortBonds: false,
     equityRange: [0, 0.5], steepener: false, repo: true,
   },
   balanced: {
-    tau: 0.015, grossMax: null, dv01Per100M: null, bondsMax: 1, allowShortBonds: false,
+    tau: 0.0125, grossMax: null, dv01Per100M: null, bondsMax: 1, allowShortBonds: false,
     equityRange: [0.4, 0.8], steepener: false, repo: false,
     ranges: { w2: [0, 0.2], w10: [0.2, 0.6], w30: [0, 0.2] },
   },

@@ -8,6 +8,7 @@ import { stressMultiplier } from "../pricing/costs.ts";
 import type { SleeveWeights } from "../pricing/instruments.ts";
 import type { Role } from "../roles/mandates.ts";
 import type { Tier } from "../risk/limits.ts";
+import type { RoundEntry } from "../scoring/session.ts";
 import {
   autoAuctionRounds,
   autoRoundCount,
@@ -131,6 +132,10 @@ export interface SessionMetrics {
   perFund: Record<string, FundStats>;
   /** Penalty shares by round: member sleeves stopped, funds short of margin, funds blown up. */
   perRound: Array<{ round: number; drawdownStopShare: number; marginShortfallShare: number; blowUpShare: number; tenYearMoveBp: number }>;
+  /** Every entrant's scoring inputs by round (hidden house funds included), so scoring parameters can be swept without simulating again. */
+  scoringHistory: RoundEntry[][];
+  /** Each round's window length in years. */
+  roundDtYears: number[];
   /** What the monitors saw, so thresholds can be swept without simulating again. */
   monitorInputs: {
     vectorsByRound: RiskVector[][];
@@ -265,6 +270,7 @@ export function simulateSession(cfg: SimConfig): SessionMetrics {
   const auctionInputs: SessionMetrics["monitorInputs"]["auctions"] = [];
   let lastChangeBp = 0;
   const moves: number[] = [];
+  const roundDtYears: number[] = [];
 
   for (let r = 1; r <= roundCount; r += 1) {
     const prelim = windowFor(sourceKey(plan.rounds[r - 1]!, r), 0);
@@ -394,6 +400,7 @@ export function simulateSession(cfg: SimConfig): SessionMetrics {
     state = reduce(state, ev(resolveLockedRound(state, window)));
     lastChangeBp = moveBp;
     moves.push(moveBp);
+    roundDtYears.push(window.dtYears);
   }
 
   flags.push(...detectMirrorPairs(vectorsByRound, { ...params.surveillance.mirror, alpha: budget }));
@@ -469,6 +476,8 @@ export function simulateSession(cfg: SimConfig): SessionMetrics {
     regimes: built.regimes,
     perFund,
     perRound,
+    scoringHistory: state.history,
+    roundDtYears,
     monitorInputs: { vectorsByRound, submissionsByRound, auctions: auctionInputs, colluders: [...colluders] },
   };
 }

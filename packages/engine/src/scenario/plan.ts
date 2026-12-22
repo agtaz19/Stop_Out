@@ -75,7 +75,7 @@ export interface SessionParams {
  */
 export const LOCKED_RULES: readonly string[] = [
   "Score weights (500 round points, 300 risk-adjusted, 200 forecast) and every penalty",
-  "Drawdown stop (3 tau of active return), blow-up (35% of total return), and relaunch at 25% of starting capital",
+  "Drawdown stop (4 tau of active return), blow-up (35% of total return), and relaunch at 25% of starting capital",
   "Initial margin (8% on S&P futures, 2% per steepener leg) and the margin-call rules (repo haircuts may be set within bounds)",
   "Role mandates and risk budgets (tau)",
   "Team size of 2 to 5, solo entry, and 5 to 1,000 players",

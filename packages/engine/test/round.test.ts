@@ -141,11 +141,11 @@ describe("resolveFundRound: drawdown stop, blow-up, relaunch", () => {
   const rally = (bp: number, tenor: keyof Curve) =>
     makeWindow([{ date: "2023-01-02", curve: c0 }, { date: "2023-04-03", curve: bump(c0, tenor, bp) }]);
 
-  it("stops a member whose active return falls 3 tau below its peak and halves its capital next round", () => {
-    // Macro: tau 6%, so the stop is at 18% below the benchmark (cash).
-    const r = resolveFundRound({ fund: fund("macro", 100e6), members: [{ sleeve: sleeve("a", 100e6), target: W({ w10: 2.5 }) }], window: rally(100, "10y") });
+  it("stops a member whose active return falls 4 tau below its peak and halves its capital next round", () => {
+    // Macro: tau 6%, so the stop is at 24% below the benchmark (cash).
+    const r = resolveFundRound({ fund: fund("macro", 100e6), members: [{ sleeve: sleeve("a", 100e6), target: W({ w10: 2.5 }) }], window: rally(150, "10y") });
     const m = r.members[0]!;
-    expect(m.return - r.benchmarkReturn).toBeLessThan(-0.18);
+    expect(m.return - r.benchmarkReturn).toBeLessThan(-0.24);
     expect(m.drawdownStop).toBe(true);
     expect(m.next.activeIndex).toBeCloseTo(1 + m.return - r.benchmarkReturn, 12);
     expect(r.drawdownStops).toBe(1);
@@ -156,7 +156,7 @@ describe("resolveFundRound: drawdown stop, blow-up, relaunch", () => {
     expect(next.members[0]!.appliedWeights.w10).toBeCloseTo(1.25, 12);
   });
 
-  it("does not stop a member whose active loss stays under 3 tau", () => {
+  it("does not stop a member whose active loss stays under 4 tau", () => {
     const r = resolveFundRound({ fund: fund("macro", 100e6), members: [{ sleeve: sleeve("a", 100e6), target: W({ w10: 1.5 }) }], window: rally(100, "10y") });
     expect(r.members[0]!.return).toBeLessThan(-0.1);
     expect(r.members[0]!.drawdownStop).toBe(false);

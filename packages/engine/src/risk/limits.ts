@@ -2,7 +2,7 @@ import { MANDATES, type Role } from "../roles/mandates.ts";
 /** Total-return drawdown that once set the stop; kept for reference. The stop now runs on active return. */
 export const DRAWDOWN_STOP = 0.10;
 /** The drawdown stop fires when a member's active return index falls this many tau below its peak. */
-export const DRAWDOWN_STOP_TAU_MULTIPLE = 3;
+export const DRAWDOWN_STOP_TAU_MULTIPLE = 4;
 export const DRAWDOWN_STOP_PENALTY = 20;
 export const BLOW_UP_DRAWDOWN = 0.35;
 export const BLOW_UP_PENALTY = 100;
@@ -16,8 +16,8 @@ export function drawdown(peak: number, current: number): number {
 
 /**
  * Drawdown stop, checked on round-end marks of a member's active return
- * index (return less the benchmark's), at 3 tau for the role: 18% macro,
- * 6% bank, 9% pension, 4.5% balanced. Market moves a mandate forces on a
+ * index (return less the benchmark's), at 4 tau for the role: 24% macro,
+ * 4% bank, 7% pension, 5% balanced. Market moves a mandate forces on a
  * player do not trigger it; losing bets do.
  */
 export function hitsDrawdownStop(peak: number, current: number, limit = DRAWDOWN_STOP): boolean {

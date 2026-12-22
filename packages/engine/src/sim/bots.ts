@@ -49,7 +49,8 @@ function tiltWeights(role: Role, t: number, gamble: boolean, rng: Rng): SleeveWe
     case "macro":
       return gamble ? { ...NONE, w10: 3.4 * t, equityFutures: rng.next() < 0.5 ? 1.5 : -1.5 } : { ...NONE, w10: 3 * t };
     case "bank":
-      return { ...NONE, w2: 0.7 - 0.35 * t, w10: 0.3 + 0.35 * t };
+      // Banks cannot short: long duration moves 2s into 10s, short duration 10s into 2s.
+      return t >= 0 ? { ...NONE, w2: 0.7 - 0.7 * t, w10: 0.3 + 0.7 * t } : { ...NONE, w2: 0.7 - 0.3 * t, w10: 0.3 + 0.3 * t };
     case "pension":
       return { ...NONE, w30: 1 + 0.45 * t };
     case "balanced":
@@ -86,8 +87,11 @@ export function styleNoise(role: Role, rng: Rng): SleeveWeights {
   switch (role) {
     case "macro":
       return { ...NONE, w2: 0.4 * n(), w30: 0.25 * n(), equityFutures: 0.3 * n() };
-    case "bank":
-      return { ...NONE, w2: 0.1 * n(), w10: 0.1 * n() };
+    case "bank": {
+      // A switch between tenors, so a bank at its bond limit stays inside it.
+      const d = 0.1 * n();
+      return { ...NONE, w2: -d, w10: d };
+    }
     case "pension":
       return { ...NONE, w30: 0.05 * n(), equityFutures: Math.abs(0.1 * n()) };
     case "balanced":

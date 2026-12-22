@@ -138,16 +138,16 @@ In calm markets ($m = 1$), a large fund buying $500M of 10s pays about 6.5bp, an
 
 **Collateral pool:** a fund's capital buys its bonds outright, and bonds owned outright are pledged to its hedge: they post no margin and are never called. Long bonds beyond capital are financed in repo (the longest maturity first) and short positions are borrowed; both post a haircut of 1% (2y), 2% (10y), or 4% (30y) when VIX is 20 or below, rising in proportion to VIX up to four times those rates. S&P futures need 8% of notional and each steepener leg 2%. All of this margin comes from the fund's buffer: cash not spent on bonds plus 2y notes it owns outright. A levered fund therefore decides how much buffer to keep, as pension funds do. The phone blocks a book whose buffer cannot cover its margin and shows how many basis points of yield move the buffer absorbs.
 
-**Drawdown stop** (checked on round-end marks): a position whose return against its benchmark ends a round $3\tau$ below its peak (18% macro, 6% bank, 9% pension, 4.5% balanced) can deploy only half its capital the next round, and the fund loses 20 points. The app calls this the drawdown stop so it is not confused with the auction stop-out yield. It is measured on each share's active return index, which compounds the share's return less the benchmark's, so losses the mandate forces on a player do not trigger it and capital moves between members cannot reset or dodge it. That position is a team member's share, or a solo player's whole fund. On a team, the freed half goes to the desk head.
+**Drawdown stop** (checked on round-end marks): a position whose return against its benchmark ends a round $4\tau$ below its peak (24% macro, 4% bank, 7% pension, 5% balanced) can deploy only half its capital the next round, and the fund loses 20 points. The app calls this the drawdown stop so it is not confused with the auction stop-out yield. It is measured on each share's active return index, which compounds the share's return less the benchmark's, so losses the mandate forces on a player do not trigger it and capital moves between members cannot reset or dodge it. That position is a team member's share, or a solo player's whole fund. On a team, the freed half goes to the desk head.
 
 ### Role limits (as a share of capital)
 
 | Role | Share of funds | Benchmark | Limits | Role event | Risk budget τ |
 | --- | --- | --- | --- | --- | --- |
 | Macro fund | 30% | Cash | Gross ≤ 500%, DV01 ≤ $300k per $100M, equity ±200% | None | 6.0% |
-| Bank treasury | 20% | 70% 2y / 30% 10y | Long-only bonds ≤ 100%, no equity, DV01 ≤ $100k per $100M; AFS or HTM accounting | Deposit run: chance rises with hidden HTM losses; 20% withdrawn | 2.0% |
-| Pension (LDI) | 20% | Liability (30y-like) | Bonds ≤ 150% via repo, equity ≤ 50% | Collateral call at the window's worst point on bonds held beyond capital; a shortfall beyond the cash and 2y buffer forces a sale | 3.0% |
-| Balanced 60/40 | 30% | 60% S&P / 40% 10y | Long-only, ±20pp per weight | None | 1.5% |
+| Bank treasury | 20% | 70% 2y / 30% 10y | Long-only bonds ≤ 100%, no equity, DV01 ≤ $100k per $100M; AFS or HTM accounting | Deposit run: chance rises with hidden HTM losses; 20% withdrawn | 1.0% |
+| Pension (LDI) | 20% | Liability (30y-like) | Bonds ≤ 150% via repo, equity ≤ 50% | Collateral call at the window's worst point on bonds held beyond capital; a shortfall beyond the cash and 2y buffer forces a sale | 1.75% |
+| Balanced 60/40 | 30% | 60% S&P / 40% 10y | Long-only, ±20pp per weight | None | 1.25% |
 
 The phone client enforces limits as the player types, and the server validates them again at lock.
 
@@ -384,7 +384,7 @@ trading_costs:
   forced_sale_cost_multiple: 3
 
 risk:
-  drawdown_stop_tau_multiple: 3 # on the active return index, checked on round-end marks
+  drawdown_stop_tau_multiple: 4 # on the active return index, checked on round-end marks
   drawdown_stop_capital_cut: 0.50
   initial_margin: { spx_fut: 0.08, steepener_leg: 0.02 }
   repo_haircuts: { ust2y: 0.01, ust10y: 0.02, ust30y: 0.04 }   # at VIX <= 20; scaled by the stress multiplier
@@ -400,7 +400,7 @@ scoring:
   penalty_per_drawdown_stop: 20
   ir_floor_s0: 0.25
   forecast_alpha: 0.20
-  tau: { macro: 0.060, bank: 0.020, pension: 0.030, balanced: 0.015 }
+  tau: { macro: 0.060, bank: 0.010, pension: 0.0175, balanced: 0.0125 }   # ~55% of each role's capacity
   house_funds: { visible: false, min_entries: 8, large_session_count: 3 }
   leaderboard_after_rounds: auto   # auto = [3, 6] for 8 rounds, [2, 4] for 6; always shown at the end
 
@@ -522,7 +522,6 @@ These are deferred but required:
 
 - Episode packs for all 9 episodes: confirmed dates and values, human-written briefings and debrief cards, FOMC redlines, scheduled agent biases, and auction rounds.
 - An equity data source for 1994, 2008, and 2013, and a licensing check on FRED and S&P data (the last phase; see docs/ROADMAP.md).
-- Calibration of τ, $s_0$, κ, η, the agent parameters, and the monitor thresholds.
 - A load test at 1,000 players plus spectators, a 5–10 person pilot, and a hosting choice.
 - The desk prep kit (glossary, seven worked examples including how to avoid penalties, and the offline sandbox), sent to players at least a week before the session. Its practice windows (Jun–Dec 2004, Aug 2011, Nov 2016, Q4 2018, Q1 2021) are permanently reserved and never used as game episodes.
 

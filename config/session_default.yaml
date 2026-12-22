@@ -2,9 +2,8 @@
 # defaults and may override any value except the locked rules listed in the
 # README (Session plans). The engine's copy is DEFAULT_SESSION_PARAMS in
 # packages/engine/src/scenario/plan.ts.
-# Auction agents and surveillance thresholds were calibrated in phase 3
-# (docs/CALIBRATION.md). tau, s0, kappa, and eta remain starting points until
-# the next calibration run, now that the margin and drawdown-stop rules are set.
+# Calibrated in phase 3 (docs/CALIBRATION.md): auction agents, surveillance
+# thresholds, the collateral pool, the drawdown stop, tau, s0, kappa, and eta.
 
 session:
   format: in_person            # in_person | remote | hybrid
@@ -43,7 +42,7 @@ trading_costs:
   forced_sale_cost_multiple: 3
 
 risk:
-  drawdown_stop_tau_multiple: 3 # on the active return index, checked on round-end marks
+  drawdown_stop_tau_multiple: 4 # on the active return index, checked on round-end marks
   drawdown_stop_capital_cut: 0.50
   initial_margin: { spx_fut: 0.08, steepener_leg: 0.02 }
   repo_haircuts: { ust2y: 0.01, ust10y: 0.02, ust30y: 0.04 }   # at VIX <= 20; scaled by the stress multiplier
@@ -59,7 +58,7 @@ scoring:
   penalty_per_drawdown_stop: 20
   ir_floor_s0: 0.25
   forecast_alpha: 0.20
-  tau: { macro: 0.060, bank: 0.020, pension: 0.030, balanced: 0.015 }
+  tau: { macro: 0.060, bank: 0.010, pension: 0.0175, balanced: 0.0125 }   # ~55% of each role's capacity
   house_funds: { visible: false, min_entries: 8, large_session_count: 3 }
   leaderboard_after_rounds: auto   # auto = [3, 6] for 8 rounds, [2, 4] for 6; always shown at the end
 

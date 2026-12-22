@@ -118,6 +118,16 @@ describe("regimes and bots", () => {
       }
     }
   });
+
+  it("lets a bank bot bet both ways without shorting", () => {
+    const rng = createRng("bank-tilt");
+    const none = { w2: 0, w10: 0, w30: 0, equityFutures: 0, steepener: 0 };
+    const long = fixedTiltTarget("bank", 1, 1e8, curve, rng, false, none);
+    const short = fixedTiltTarget("bank", -1, 1e8, curve, rng, false, none);
+    expect(long.w10).toBeGreaterThan(0.9);
+    expect(short.w10).toBe(0);
+    expect(short.w2).toBeCloseTo(1, 12);
+  });
 });
 
 describe("simulated sessions", () => {

@@ -65,9 +65,9 @@ Calls now depend on how much leverage a fund runs against how much buffer it kee
 
 $$A_r = A_{r-1}\,(1 + R_r - R^{\text{bench}}_r),$$
 
-and the stop fires when $A_r$ ends a round more than $3\tau$ below its running peak: 18% macro, 6% bank, 9% pension, 4.5% balanced. The blow-up rule (35% on total return) is unchanged.
+and the stop fires when $A_r$ ends a round more than a multiple of $\tau$ below its running peak. The multiple was $3$ when the rule was adopted and became $4$ when $\tau$ was tuned (section 3): 24% macro, 4% bank, 7% pension, 5% balanced. The blow-up rule (35% on total return) is unchanged.
 
-**Result.** 30 sessions of 60 players, every fund holding its benchmark, and the full calibration batch:
+**Result** at $3\tau$ with the original $\tau$. 30 sessions of 60 players, every fund holding its benchmark, and the full calibration batch:
 
 | | Before | After |
 |---|---|---|
@@ -79,7 +79,57 @@ and the stop fires when $A_r$ ends a round more than $3\tau$ below its running p
 
 The stop now falls on reckless risk and leaves the mandate alone.
 
-Tuning $\tau$, $s_0$, $\kappa$, and $\eta$ is the next step, now that both rules are settled.
+### 3. Parameter tuning: $\tau$, $s_0$, $\kappa$, $\eta$
+
+**$\tau$: set from each role's capacity.** Each round ranks every fund on $(R - B)/\tau_{\text{role}}$, so $\tau$ decides how the roles share the top of the table. The original values (6%, 2%, 3%, 1.5%) were guesses. The test: the active risk of the largest duration bet each role's limits allow, over 400 synthetic windows weighted like the session mix, quarterly-scaled.
+
+| Role | Largest bet within limits | Capacity (active sd) | Old $\tau$ | New $\tau$ | New $\tau$ / capacity | Stop at $4\tau$ |
+|---|---|---|---|---|---|---|
+| Macro | 330% 10y, 6% 2y buffer | 10.8% | 6.0% | 6.0% | 0.56 | 24% |
+| Bank | 100% 10y | 1.85% | 2.0% | 1.0% | 0.54 | 4% |
+| Pension | 146% 30y, 4% 2y buffer | 3.1% | 3.0% | 1.75% | 0.56 | 7% |
+| Balanced | 40% equity, 60% 10y, 20% 30y | 2.35% | 1.5% | 1.25% | 0.53 | 5% |
+
+The old values gave a bank about one fifth of a macro fund's room, measured in $\tau$, and a pension almost all of it. The new values are about 55% of capacity in every role, so a player who uses the same share of the role's room scores the same, whatever the role. Macro is unchanged.
+
+Bots measured this the other way round: the share of each role's active bots in the top decile of a round (40 sessions of 60 players; an even share is about 14%).
+
+| | Macro | Bank | Pension | Balanced |
+|---|---|---|---|---|
+| Old $\tau$ | 23% | 3% | 14% | 13% |
+| New $\tau$, bank bot fixed | 17% | 11% | 17% | 10% |
+
+The remaining spread reflects how hard each bot type leans on its role's room (pension bots go to the 150% limit; balanced bots use about 40% of theirs), not $\tau$. Matching $\tau$ to bot behavior would fit the scores to the bots, so the capacity rule stands. The test also found a bot fault: a bank bot betting on higher yields tried to short its 10y and was shrunk back to its benchmark, so bank bots used under a fifth of their room. Banks now move 10s into 2s instead.
+
+**Drawdown stop: $4\tau$.** With smaller $\tau$ for three roles, the $3\tau$ stop tightened (bank 6% to 3%, pension 9% to 5.25%) and became noise: in 30 sessions of 60 players, about 30% of informed funds were stopped at least once in every role, and balanced gamblers were stopped no more often than balanced informed funds. At $4\tau$:
+
+| Funds stopped at least once per session | Informed, $3\tau$ | Informed, $4\tau$ | Gambler, $3\tau$ | Gambler, $4\tau$ |
+|---|---|---|---|---|
+| Macro | 29% | 17% | 95% | 91% |
+| Bank | 30% | 25% | 72% | 56% |
+| Pension | 33% | 29% | 73% | 67% |
+| Balanced | 30% | 9% | 26% | 17% |
+
+Pooled over the calibration batch, the stop now falls on 3% of informed member-rounds and 16% of gamblers'. The penalty frequencies otherwise sit where intended: margin shortfalls at 0% to 1% for every strategy but gamblers (13%), and blow-ups rare.
+
+**$s_0$: kept at 0.25.** The floor in $\mathrm{IR}^{*} = \bar e / \sqrt{s^2 + s_0^2}$ was swept from 0 to 1.5 (30 sessions of 60 players, risk-adjusted percentile only):
+
+| $s_0$ | 0 | 0.1 | 0.25 | 0.5 | 1.0 | 1.5 |
+|---|---|---|---|---|---|---|
+| Informed minus random | 0.147 | 0.153 | 0.155 | 0.157 | 0.168 | 0.171 |
+
+The gain from a higher floor is small, and it comes from turning $\mathrm{IR}^{*}$ into the mean excess return, which the round points already rank: at $s_0 = 1.5$, component B would mostly repeat component A. The median fund's spread of normalized excess return is 0.6 to 1.0, so 0.25 binds only on funds that barely move off their benchmark, which is its job. At 0 a fund sitting exactly on its benchmark divides zero by zero.
+
+**$\eta$ and $\kappa$: kept at 10bp and 0.5.** The question for both is whether they tilt the game by fund size. Mean final percentile by tier, 20 sessions of 100 players:
+
+| | Small | Mid | Large |
+|---|---|---|---|
+| $\eta = 0$ | 0.49 | 0.51 | 0.51 |
+| $\eta = 5$ | 0.49 | 0.51 | 0.50 |
+| $\eta = 10$ | 0.50 | 0.51 | 0.50 |
+| $\eta = 20$ | 0.51 | 0.50 | 0.49 |
+
+At 10bp the tiers sit within 0.01 of each other; at 20bp large funds start to pay for their size. A $1B fund that moves its whole capital through the 10y pays $\eta\sqrt{Q/V} = 10\sqrt{0.5} \approx 7$bp on that notional in impact, before the half-spread. $\kappa$ from 0.25 to 1 left every tier within 0.01 of where it sat at 0.5, so it stays at 0.5: it sets how far an auction moves the round's market (half a basis point per basis point of tail), not who wins. Both remain facilitator settings within bounds (the presets use 5 to 15bp and 0.4 to 0.7).
 
 ## Method
 
@@ -101,18 +151,18 @@ Each member adds a style of its own (small independent bets in the instruments t
 
 ## Results
 
-All results below use the collateral pool and the active-return drawdown stop.
+All results below use the collateral pool, the active-return drawdown stop at $4\tau$, and the tuned $\tau$.
 
 ### Auctions (honest sessions)
 
 | Players | Auctions | Bid-to-cover | Tail, mean ± sd (bp) | Tail p10 to p90 (bp) | Player share | Agents alone |
 |---|---|---|---|---|---|---|
 | 12 | 160 | 2.23 | 0.92 ± 1.07 | −0.6 to 2.0 | 8% | 1.96x |
-| 30 | 90 | 2.41 | 0.89 ± 1.09 | −0.9 to 2.0 | 13% | 1.95x |
-| 60 | 90 | 2.54 | 0.80 ± 0.93 | −0.5 to 1.8 | 16% | 1.94x |
-| 100 | 60 | 2.61 | 0.86 ± 0.75 | −0.3 to 1.8 | 15% | 1.94x |
-| 300 | 24 | 2.66 | 0.96 ± 0.65 | 0.2 to 1.6 | 20% | 1.93x |
-| 1,000 | 12 | 2.71 | 0.46 ± 1.01 | −1.2 to 1.5 | 16% | 2.00x |
+| 30 | 90 | 2.37 | 0.90 ± 1.10 | −0.9 to 2.1 | 14% | 1.95x |
+| 60 | 90 | 2.51 | 0.80 ± 0.92 | −0.5 to 1.8 | 16% | 1.94x |
+| 100 | 60 | 2.57 | 0.83 ± 0.72 | −0.3 to 1.7 | 16% | 1.94x |
+| 300 | 24 | 2.62 | 0.93 ± 0.64 | 0.2 to 1.7 | 19% | 1.93x |
+| 1,000 | 36 | 2.71 | 0.57 ± 1.00 | −0.9 to 1.7 | 16% | 2.01x |
 
 Before calibration, tails averaged +1.4bp with a standard deviation of 0.3bp: every auction tailed by about the same amount, because non-dealer agents covered only 60% of the offering and the stop-out landed in the dealers' range every time. Two changes fixed it. Base non-dealer demand rose to about 0.9× the offering, and a shared auction tone now moves all non-dealers together (log-size $\sigma = 0.3$, 1bp of yield per $\sigma$), so some auctions stop through and some tail. The facilitator's `agentDemandScale` remains relative to this calibrated base, so the presets keep their meaning.
 
@@ -125,11 +175,11 @@ False flags are counted in honest sessions; detection in planted sessions.
 | Players | Sessions | False flags per session | Mirror pairs caught | Copy pairs caught | Auction rings caught | Seconds per session |
 |---|---|---|---|---|---|---|
 | 12 | 80 | 0.00 | 80/80 | 80/80 | 17/80 | 0.1 |
-| 30 | 30 | 0.00 | 30/30 | 26/30 | 8/30 | 0.2 |
-| 60 | 30 | 0.10 | 30/30 | 30/30 | 3/30 | 0.5 |
-| 100 | 20 | 0.05 | 20/20 | 19/20 | 1/20 | 0.6 |
-| 300 | 8 | 0.00 | 8/8 | 6/8 | 0/8 | 1.9 |
-| 1,000 | 4 | 0.50 | 4/4 | 4/4 | 0/4 | 7.5 |
+| 30 | 30 | 0.07 | 30/30 | 30/30 | 9/30 | 0.2 |
+| 60 | 30 | 0.27 | 30/30 | 30/30 | 6/30 | 0.3 |
+| 100 | 20 | 0.00 | 20/20 | 20/20 | 2/20 | 0.5 |
+| 300 | 8 | 0.00 | 8/8 | 8/8 | 0/8 | 1.6 |
+| 1,000 | 12 | 0.50 | 12/12 | 12/12 | 0/12 | 6.1 |
 
 Before calibration, the fixed thresholds raised 15 false flags in a first 60-player session and more than 200 in a 300-player one, nearly all from copy timing: funds holding their benchmark, or following the same signal, looked like copies of each other.
 
@@ -148,29 +198,29 @@ What changed:
 
 | Strategy | Funds | Mean final percentile | Drawdown stops (member-rounds) | Margin shortfalls (fund-rounds) |
 |---|---|---|---|---|
-| Informed | 1,014 | 0.65 | 3% | 0% |
-| Carry | 747 | 0.53 | 1% | 1% |
-| Passive | 956 | 0.50 | 0% | 0% |
-| Momentum | 771 | 0.45 | 5% | 1% |
-| Random | 996 | 0.43 | 5% | 1% |
-| Gambler | 470 | 0.37 | 15% | 12% |
+| Informed | 1,686 | 0.65 | 3% | 0% |
+| Passive | 1,596 | 0.52 | 0% | 0% |
+| Carry | 1,214 | 0.51 | 1% | 1% |
+| Momentum | 1,214 | 0.45 | 4% | 1% |
+| Random | 1,625 | 0.44 | 4% | 1% |
+| Gambler | 813 | 0.35 | 16% | 13% |
 
-Skill shows: a bot that is right on direction 65% of the time beats a random bot by 0.17 to 0.33 in mean final percentile from 30 players up. At 12 players the edge is smaller and noisy: 0.05 in this batch, and 0.06 to 0.19 (mean about 0.11) across four other seed sets of 80 sessions. Six-round sessions give luck more room, and a levered informed bot now holds part of its bet in 2y notes as a buffer. Maximum-risk coin-flippers average well below the median (0.31 to 0.43) and draw most of the drawdown stops and margin shortfalls.
+Skill shows: a bot that is right on direction 65% of the time beats a random bot by 0.19 to 0.29 in mean final percentile from 30 players up. At 12 players the edge is smaller and noisy: 0.08 in this batch, and 0.06 to 0.19 (mean about 0.11) across four other seed sets of 80 sessions before tuning. Six-round sessions give luck more room, and a levered informed bot now holds part of its bet in 2y notes as a buffer. Maximum-risk coin-flippers average well below the median (0.30 to 0.39 by size) and draw most of the drawdown stops and margin shortfalls.
 
 ### Targets
 
 | Target | Result |
 |---|---|
 | Bid-to-cover 2.2 to 2.8 | Met at every size (2.23 to 2.71) |
-| Mean tail −0.5 to +1bp | Met at every size (+0.46 to +0.96) |
-| False flags at most 0.5 per session | Met at every size (0 to 0.10, and 0.50 at 1,000 players: two flags in four sessions; six further sessions gave one flag) |
+| Mean tail −0.5 to +1bp | Met at every size (+0.57 to +0.93) |
+| False flags at most 0.5 per session | Met at every size (0 to 0.27, and 0.50 at 1,000 players over 12 sessions) |
 | Planted mirror pairs caught at least 80% | Met (100%) |
-| Planted copy pairs caught at least 80% | Met at every size but 300 (6 of 8, a small sample) |
+| Planted copy pairs caught at least 80% | Met at every size (100%) |
 | Planted auction rings caught at least 80% | Not met (0% to 27%) |
-| Informed beats random by 0.1 or more | Met from 30 players up; 0.05 at 12 players in this batch (see above) |
+| Informed beats random by 0.1 or more | Met from 30 players up; 0.08 at 12 players (see above) |
 | Gamblers below the median | Met at every size |
 
-The copy-pair miss at 300 players and the edge at 12 players move from run to run with the random draws; they come from small samples rather than a systematic gap. The 12-player and 1,000-player batches were enlarged to 80 and 4 sessions for this reason. The auction-ring miss is systematic.
+The edge at 12 players and the false-flag rate at 1,000 move from run to run with the random draws; they come from small samples rather than a systematic gap. The 12-player and 1,000-player batches were enlarged to 80 and 12 sessions for this reason. The auction-ring miss is systematic.
 
 ## Limits
 
