@@ -88,7 +88,8 @@ export class BotPlayer {
         reconnectionDelay: 100,
       });
       this.socket = s;
-      s.once("connect", () => resolve());
+      // Bots accept the rules sheet as soon as they connect, as players do in the lobby.
+      s.once("connect", () => void this.cmd("attest", {}).then(() => resolve()));
       s.once("connect_error", (e) => reject(e));
       s.on("view", (v: PlayerViewLike) => {
         this.view = v;

@@ -124,6 +124,10 @@ async function main() {
     else await add(base);
   }
   await shot(phone, "02-phone-lobby");
+  await step("attestation", async () => {
+    await phone.getByRole("button", { name: "I accept" }).click();
+    await phone.getByText("You accepted the rules.").waitFor({ timeout: 4000 });
+  });
   await shot(monitor, "03-monitor-lobby");
   await shot(consolePage, "04-console-lobby", true);
 

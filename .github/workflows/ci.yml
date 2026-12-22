@@ -50,3 +50,23 @@ jobs:
           name: walkthrough-screens
           path: apps/web/walkthrough/
           if-no-files-found: ignore
+
+  prep:
+    name: Prep kit (single-file build and offline check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @stop-out/prep build
+      - run: pnpm --filter @stop-out/prep test
+      - run: pnpm --filter @stop-out/prep exec playwright install --with-deps chromium
+      - run: pnpm --filter @stop-out/prep check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desk-prep-kit
+          path: apps/prep/dist/Stop_Out-Desk_Prep_Kit.html

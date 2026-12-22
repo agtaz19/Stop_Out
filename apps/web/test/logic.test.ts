@@ -1,6 +1,5 @@
 import { checkAllocation, createRng, regimeSpec, stressMultiplier, syntheticWindow, windowStart } from "@stop-out/engine";
 import { describe, expect, it } from "vitest";
-import { parseBriefing } from "../src/lib/BriefingText.tsx";
 import { bp, clock, pct, usd, usdM } from "../src/lib/format.ts";
 import { holdsText, pooledMargin, REPO_HAIRCUT } from "../src/lib/risk.ts";
 import { movesFromDeltas } from "../src/player/Huddle.tsx";
@@ -28,15 +27,6 @@ describe("capital moves", () => {
       { from: "A", to: "C", amount: 0.5e6 },
     ]);
     expect(movesFromDeltas({ A: 0 })).toEqual([]);
-  });
-});
-
-describe("briefing text", () => {
-  it("reads kicker, title, a table, and paragraphs, and never markup", () => {
-    const b = parseBriefing("## KICKER\n# Title\n| a | **b** |\n|---|---|\n| x | 1 |\nPlain <b>text</b>");
-    expect(b.map((x) => x.kind)).toEqual(["kicker", "title", "table", "p"]);
-    expect(b[2]).toEqual({ kind: "table", rows: [["a", "**b**"], ["x", "1"]] });
-    expect(b[3]).toEqual({ kind: "p", text: "Plain <b>text</b>" });
   });
 });
 

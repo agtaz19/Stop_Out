@@ -61,6 +61,7 @@ Clients send `cmd` with an acknowledgment callback: `{ type, cid, ...payload }` 
 
 | Player command | Phase | Payload |
 | --- | --- | --- |
+| `attest` | any (lobby on the phone) | none; records that the player accepted the rules sheet's attestation, once |
 | `memberForecast` | private forecast | `lower`, `upper` (decimal yield) |
 | `moveCapital` | huddle (desk head) | `moves: [{ from, to, amount }]`, at most 20% of fund capital a round |
 | `tagBank` | huddle (bank desk head) | `tag: "htm" \| "afs"` |

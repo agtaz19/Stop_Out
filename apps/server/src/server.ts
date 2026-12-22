@@ -397,6 +397,8 @@ function dispatch(room: Room, a: Audience, m: Record<string, unknown>): Result<o
     switch (m.type) {
       case "allocation":
         return room.submitAllocation(id, m.weights);
+      case "attest":
+        return room.attest(id);
       case "memberForecast":
         return room.submitMemberForecast(id, m.lower, m.upper);
       case "fundForecast":

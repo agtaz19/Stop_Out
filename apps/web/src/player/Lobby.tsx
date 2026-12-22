@@ -2,11 +2,12 @@ import type { Seat } from "../lib/identity.ts";
 import type { Conn } from "../lib/net.ts";
 import { ROLE_LABEL, TIER_LABEL, usd } from "../lib/format.ts";
 import { Foot, PhoneHead, type PV, Section } from "./parts.tsx";
+import { LobbyRules } from "./RulesSheet.tsx";
 
 type Props = { v: PV; offsetMs: number; send: Conn<PV>["send"]; seat: Seat; onCard: () => void };
 
 /** Before round 1: approval status, team code to share, then the fund once registration closes. */
-export function Lobby({ v, offsetMs, seat, onCard }: Props) {
+export function Lobby({ v, offsetMs, seat, onCard, send }: Props) {
   const status = v.me.status;
   const f = v.fund;
   return (
@@ -50,6 +51,7 @@ export function Lobby({ v, offsetMs, seat, onCard }: Props) {
           </span>
         </Section>
       )}
+      <LobbyRules v={v} send={send} />
       <Foot note={`Room ${v.room.code}. Keep this page open; it updates on its own.`} />
     </main>
   );

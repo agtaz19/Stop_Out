@@ -92,6 +92,8 @@ export interface Player {
   /** Devices waiting for the facilitator's approval (a new phone after registration closed). */
   pendingDevices: string[];
   fundId: string | null;
+  /** Accepted the rules sheet's attestation in the lobby. */
+  attested: boolean;
 }
 
 export interface Team {
@@ -389,6 +391,7 @@ export class Room {
     switch (e.type) {
       case "player.joined":
       case "device.seen":
+      case "player.attested":
         c.players.add(e.playerId);
         break;
       case "player.status":
@@ -436,7 +439,7 @@ export class Room {
         s.teamByCode[e.joinCode] = e.teamId;
         break;
       case "player.joined":
-        s.players[e.playerId] = { playerId: e.playerId, name: e.name, tokenHash: e.tokenHash, teamId: e.teamId, status: "pending", devices: [], pendingDevices: [], fundId: null };
+        s.players[e.playerId] = { playerId: e.playerId, name: e.name, tokenHash: e.tokenHash, teamId: e.teamId, status: "pending", devices: [], pendingDevices: [], fundId: null, attested: false };
         s.tokenIndex[e.tokenHash] = e.playerId;
         if (e.teamId) s.teams[e.teamId]?.memberIds.push(e.playerId);
         break;
@@ -445,6 +448,9 @@ export class Room {
         break;
       case "device.seen":
         if (s.players[e.playerId] && !s.players[e.playerId]!.devices.includes(e.deviceId)) s.players[e.playerId]!.devices.push(e.deviceId);
+        break;
+      case "player.attested":
+        if (s.players[e.playerId]) s.players[e.playerId]!.attested = true;
         break;
       case "registration.closed":
         s.registrationClosed = true;
@@ -976,6 +982,15 @@ export class Room {
     if (typeof key !== "string") return false;
     const h = sha256(key);
     return h === this.state.facilitatorKeyHash || (kind === "host" && h === this.state.hostKeyHash);
+  }
+
+  /** Accept the rules sheet's attestation; once is enough, and a repeat is a no-op. */
+  attest(playerId: string): Result {
+    const p = this.state.players[playerId];
+    if (!p) return fail("unknown player");
+    if (p.status === "rejected") return fail("this entry was not approved");
+    if (!p.attested) this.commit([{ type: "player.attested", playerId }]);
+    return { ok: true };
   }
 
   // --- Facilitator commands ----------------------------------------------------------------

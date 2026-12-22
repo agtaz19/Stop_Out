@@ -21,6 +21,7 @@ export type RoomOnlyEvent = Base &
     | { type: "player.joined"; playerId: string; name: string; tokenHash: string; teamId: string | null }
     | { type: "player.status"; playerIds: string[]; status: "approved" | "rejected" }
     | { type: "device.seen"; playerId: string; deviceId: string }
+    | { type: "player.attested"; playerId: string }
     | { type: "registration.closed"; overrides: Record<string, DrawOverride> }
     | { type: "fund.entry"; fundId: string; entryId: string | null; name: string; deskOrder: string[]; house: HouseStrategy | null }
     | { type: "desk.heads"; round: number; heads: Record<string, string> }

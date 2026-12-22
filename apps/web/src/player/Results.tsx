@@ -1,5 +1,5 @@
 import { stressMultiplier } from "@stop-out/engine";
-import { BENCHMARK_LABEL } from "../lib/cards.ts";
+import { BENCHMARK_LABEL } from "@stop-out/content";
 import { bp, pct, usd, yieldPct } from "../lib/format.ts";
 import type { Conn } from "../lib/net.ts";
 import { EventCard, Foot, PhoneHead, type PV, Section } from "./parts.tsx";

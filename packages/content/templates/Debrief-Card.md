@@ -1,0 +1,1 @@
+[What moved the market, in one sentence.] [Which positions it rewarded or punished, in one sentence, by role: "long-duration pensions gained on funded status; banks holding HTM saw run risk rise".] [One question for the room, optional: "Who sized to the margin bar, and did it hold?"]

@@ -1,4 +1,4 @@
-import { CARDS } from "../lib/cards.ts";
+import { CARDS } from "@stop-out/content";
 import { CLASS_LABEL, TIER_LABEL, usd } from "../lib/format.ts";
 import { Foot, type PV, Section } from "./parts.tsx";
 

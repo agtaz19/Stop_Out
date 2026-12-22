@@ -17,6 +17,7 @@
     "@fontsource/ibm-plex-mono": "5.3.2",
     "@fontsource/inter": "5.3.1",
     "@fontsource/sora": "5.3.1",
+    "@stop-out/content": "workspace:*",
     "@stop-out/engine": "workspace:*",
     "preact": "10.29.8",
     "qrcode-generator": "2.0.4",

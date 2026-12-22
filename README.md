@@ -2,7 +2,7 @@
 
 A facilitator-led Treasury and equity trading game for 5 to 1,000 players, run in person or remotely around one shared host monitor. Players join as a team or solo and are assigned a small, mid, or large fund ($5M to $1B). A team splits its fund among its members; a solo player runs the whole fund. Before the event, the facilitator plans every round from curated historical episodes, custom real dates, or fictional markets, starting from a preset and adjusting its parameters. Funds trade against hidden, rules-driven market agents, with real dates hidden. Funds are scored on risk-adjusted excess return against their mandate and on how well calibrated their yield forecasts are.
 
-**Status:** phases 0 to 5 of 0 to 9 are done (phase 3 reruns on curated episodes once phase 8 builds them); data gathering is the last build phase (see [docs/ROADMAP.md](docs/ROADMAP.md)). The repository, CI, episode data pipeline, game engine, calibration, and session server are built. The server runs rooms of 5 to 1,000 players from a session plan with an event log in SQLite, and a full session played by bots over real sockets passes headless, including a server restart mid-session. The clients (player phone, shared monitor, spectator view, facilitator console, and plan editor) are built and pass a full browser walkthrough. The prep kit comes next. The full game design is in the shared design spec: [Stop-Out: Game Design Spec](https://claude.ai/artifact/2QjkGqc7zLxyutMdHuRNLQ), with engine mechanics in its [Engine spec tab](https://claude.ai/artifact/2QjkGqc7zLxyutMdHuRNLQ#2ae9412c-4394). Screen mockups are in [Stop-Out Screen Mockups](https://claude.ai/artifact/2TAvXw4j64N63stD9ECHpz). Both are private until shared by their owner; see [docs/README.md](docs/README.md).
+**Status:** phases 0 to 6 of 0 to 9 are done (phase 3 reruns on curated episodes once phase 8 builds them); data gathering is the last build phase (see [docs/ROADMAP.md](docs/ROADMAP.md)). The repository, CI, episode data pipeline, game engine, calibration, and session server are built. The server runs rooms of 5 to 1,000 players from a session plan with an event log in SQLite, and a full session played by bots over real sockets passes headless, including a server restart mid-session. The clients (player phone, shared monitor, spectator view, facilitator console, and plan editor) are built and pass a full browser walkthrough. The desk prep kit (rules, fund cards, glossary, seven worked examples, and an offline sandbox) builds to one HTML file, and writer templates are ready for briefings, FOMC redlines, and debrief cards. Phase 7 (testing and hardening) comes next. The full game design is in the shared design spec: [Stop-Out: Game Design Spec](https://claude.ai/artifact/2QjkGqc7zLxyutMdHuRNLQ), with engine mechanics in its [Engine spec tab](https://claude.ai/artifact/2QjkGqc7zLxyutMdHuRNLQ#2ae9412c-4394). Screen mockups are in [Stop-Out Screen Mockups](https://claude.ai/artifact/2TAvXw4j64N63stD9ECHpz). Both are private until shared by their owner; see [docs/README.md](docs/README.md).
 
 ## Getting started
 
@@ -43,6 +43,18 @@ pnpm --filter @stop-out/web walkthrough
 ```
 
 It saves a screenshot of every screen to the folder given as its argument and exits nonzero on any failure. The server's protocol and settings are in [apps/server/README.md](apps/server/README.md); the clients are described in [apps/web/README.md](apps/web/README.md).
+
+Build the desk prep kit, a single HTML file players open from disk with no network, or practice on the command line:
+
+```bash
+pnpm --filter @stop-out/prep build
+```
+
+```bash
+pnpm --filter @stop-out/prep sandbox -- --role pension --window selloff --w30 1.2 --w2 0.3
+```
+
+The kit lands at `apps/prep/dist/Stop_Out-Desk_Prep_Kit.html`; see [apps/prep/README.md](apps/prep/README.md). Writers fill the templates in [packages/content/templates](packages/content/templates/README.md).
 
 Build the episode data from FRED, then check it:
 
@@ -346,6 +358,10 @@ stop_out/
 │   ├── tests/
 │   └── episodes/              # built locally, not committed
 ├── packages/
+│   ├── content/               # player-facing text: rules sheet, fund cards, glossary, briefing markup
+│   │   ├── src/               # rules (numbers read from the engine), cards, glossary, redline diff
+│   │   ├── scripts/           # redline: diff two FOMC statements into briefing markup
+│   │   └── templates/         # writer templates: briefings, FOMC redline, debrief card
 │   └── engine/                # pure game logic (TypeScript)
 │       ├── src/pricing/       # exact repricing, instrument returns, trading costs
 │       ├── src/risk/          # margin, drawdown stop, blow-up and relaunch
@@ -369,6 +385,10 @@ stop_out/
 │   │   ├── src/lib/           # socket hook, formats, live risk checks
 │   │   ├── scripts/           # browser walkthrough of a full session
 │   │   └── test/
+│   ├── prep/                  # desk prep kit: one offline HTML file and a command-line sandbox
+│   │   ├── src/               # worked examples, sandbox, practice windows, page
+│   │   ├── scripts/           # single-file build, sandbox CLI, examples printer, offline check
+│   │   └── test/
 │   └── server/                # session server
 │       ├── src/room.ts        # one room: phases, timers, commands, recovery
 │       ├── src/views.ts       # what each screen may see
@@ -377,7 +397,6 @@ stop_out/
 │       ├── src/store.ts       # SQLite event log
 │       ├── scripts/           # bot client and the headless session
 │       └── test/
-├── prep/                      # planned: desk prep kit and offline sandbox
 └── docs/
     ├── README.md              # links to the spec and mockups
     ├── ROADMAP.md             # phases and exit criteria

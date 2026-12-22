@@ -94,8 +94,12 @@ v1 simplifications to revisit in calibration: the tail impact persists for the w
 
 ## Phase 6: prep kit and content templates
 
-- [ ] Glossary, seven worked examples, and the offline sandbox
-- [ ] Templates for briefings, FOMC redlines, and debrief cards, so writers can fill them once the data is in
+- [x] Content package: the rules sheet (penalty sizes and thresholds read from the engine), the attestation, fund cards, a 26-term glossary, the briefing markup, and a word-level redline tool
+- [x] Rules sheet and attestation on every phone in the lobby; the server records each acceptance, the console counts them, and bots accept
+- [x] Glossary, seven worked examples (computed by the engine on fixed markets), and the offline sandbox, built into one HTML file that opens from disk with no network; a command-line sandbox and examples printer give the same numbers
+- [x] Templates for briefings (CPI, payrolls, FOMC, auction preview, custom) and debrief cards, with a writer guide; FOMC redlines render as struck and inserted words on the monitor and phones
+- [ ] Practice windows are fixed fictional draws, one per regime, until phase 8 builds the five reserved real windows; then the sandbox switches to them and the analyst toolkit gets their unblinded data
+- [ ] Exit: the glossary and worked examples are reviewed by a second person
 
 ## Phase 8: data gathering (last)
 

@@ -253,7 +253,7 @@ function Registration({ v, send }: Props) {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 12 }}>
         <h2>Registration</h2>
         <span class="muted" style={{ fontSize: 13 }}>
-          {v.players.length} joined · {approved.length} approved · {pending.length} waiting
+          {v.players.length} joined · {approved.length} approved · {pending.length} waiting · {v.players.filter((p) => p.attested && p.status !== "rejected").length} accepted the rules
         </span>
       </div>
       {v.room.registrationOpen ? (

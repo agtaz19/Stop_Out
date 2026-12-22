@@ -36,6 +36,11 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .muted { color: var(--muted); }
 .warn { color: var(--warn); }
 .gain { color: var(--accent); }
+.rules-p { margin: 0; font-size: 14px; line-height: 1.5; }
+.rules-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 1.5; }
+/* FOMC redlines: struck words in muted orange, inserted words underlined in green. */
+del.red-del { color: var(--warn); opacity: 0.85; text-decoration-thickness: 2px; }
+ins.red-ins { color: var(--accent); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
 .stats .v.warn { color: var(--warn); }
 .wrong-box { border: 1px solid var(--line-strong); background: var(--surface); padding: 12px 14px; }
 .phone-section .wrong-box h2 { color: var(--warn); margin-bottom: 6px; }

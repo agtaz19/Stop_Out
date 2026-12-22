@@ -218,7 +218,7 @@ export function playerView(room: Room, playerId: string, standings: Standing[] |
   const base = {
     kind: "player" as const,
     room: roomHeader(room, now),
-    me: { playerId, name: p.name, status: p.status, team: team ? { name: team.name, joinCode: team.joinCode } : null, fundId: p.fundId },
+    me: { playerId, name: p.name, status: p.status, attested: p.attested, team: team ? { name: team.name, joinCode: team.joinCode } : null, fundId: p.fundId },
   };
   const fundId = p.fundId;
   const rec = fundId ? s.engine.funds[fundId] : undefined;
@@ -337,7 +337,12 @@ function counts(room: Room) {
   const visible = Object.entries(s.engine.funds).filter(([, f]) => f.visible);
   const players = Object.values(s.players);
   return {
-    players: { joined: players.length, approved: players.filter((p) => p.status === "approved").length, pending: players.filter((p) => p.status === "pending").length },
+    players: {
+      joined: players.length,
+      approved: players.filter((p) => p.status === "approved").length,
+      pending: players.filter((p) => p.status === "pending").length,
+      attested: players.filter((p) => p.attested && p.status !== "rejected").length,
+    },
     funds: visible.length,
     submissions:
       open && open.round === s.round
@@ -411,6 +416,7 @@ export function facilitatorView(room: Room, standings: Standing[] | null, now: n
       fundId: p.fundId,
       devices: p.devices.length,
       connected: room.isConnected(p.playerId),
+      attested: p.attested,
     })),
     teams: Object.values(s.teams).map((t) => ({ teamId: t.teamId, name: t.name, members: t.memberIds.length })),
     funds: Object.entries(s.engine.funds).map(([fundId, rec]) => ({

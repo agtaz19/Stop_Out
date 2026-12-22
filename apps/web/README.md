@@ -28,6 +28,7 @@ pnpm --filter @stop-out/web build
 ## Design
 
 - **The server is the source of truth.** Each screen renders the full view the server pushes and sends commands with a client id; a retry after a dropped connection is applied once. A phone that reloads or reconnects needs nothing but its seat (player id and token in local storage).
+- **Rules before play.** The lobby shows the player rules sheet from `@stop-out/content`, fitted to the session's rounds and leaderboard, and the attestation to accept; the console counts acceptances. Briefings render the shared markup, including FOMC redlines as struck and inserted words.
 - **Live checks use the engine.** Trading calls the engine's `checkAllocation` and margin functions, and auction entry calls `validateAuctionBid`, so a phone shows the same verdict the server will give. The phone's margin check matches the server's to the cent (test/logic.test.ts).
 - **Drafts autosave.** An allocation that passes its checks saves 1.2 seconds after the last change; the last saved draft counts at the lock, so a player who never presses Submit is not left in cash.
 - **Design tokens** in `src/styles/app.css` match the mockups: dark green surfaces, Inter for text, IBM Plex Mono for numbers, Sora for titles. Fonts are bundled, so a venue without internet still renders correctly.

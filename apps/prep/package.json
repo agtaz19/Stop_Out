@@ -1,0 +1,32 @@
+{
+  "name": "@stop-out/prep",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Stop-Out desk prep kit: rules, fund cards, glossary, worked examples, and an offline sandbox in one HTML file, plus a command-line sandbox",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "node scripts/build.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "sandbox": "node scripts/sandbox.ts",
+    "examples": "node scripts/examples.ts",
+    "check": "node scripts/check.ts"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-mono": "5.3.2",
+    "@fontsource/inter": "5.3.1",
+    "@fontsource/sora": "5.3.1",
+    "@stop-out/content": "workspace:*",
+    "@stop-out/engine": "workspace:*",
+    "preact": "10.29.8"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "playwright": "1.63.0",
+    "typescript": "5.9.3",
+    "vite": "6.4.6",
+    "vitest": "3.2.4"
+  }
+}

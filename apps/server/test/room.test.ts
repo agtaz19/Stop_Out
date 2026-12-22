@@ -290,6 +290,21 @@ describe("phase 5 additions", () => {
     expect(room.reviewDevice("P1", "phone-c", true).ok).toBe(false);
   });
 
+  it("records the rules attestation once, keeps it across a restart, and counts it for the facilitator", () => {
+    const { room, deps, store, clock } = setup({ players: 12 });
+    expect(playerView(room, "P1", null, clock.now())!.me.attested).toBe(false);
+    expect(room.attest("P1").ok).toBe(true);
+    const seq = room.state.seq;
+    expect(room.attest("P1").ok).toBe(true);
+    expect(room.state.seq).toBe(seq); // a repeat logs nothing
+    expect(playerView(room, "P1", null, clock.now())!.me.attested).toBe(true);
+    expect(facilitatorView(room, null, clock.now()).players.filter((p) => p.attested)).toHaveLength(1);
+    room.dispose();
+    const back = Room.restore(deps, room.state.roomId, store.load(room.state.roomId));
+    expect(back.state.players.P1!.attested).toBe(true);
+    expect(back.attest("nobody").ok).toBe(false);
+  });
+
   it("posts and clears a message on the shared monitor", () => {
     const { room, clock } = setup({ players: 12 });
     expect(room.announce("Two minutes to the leaderboard.").ok).toBe(true);

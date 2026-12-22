@@ -1,3 +1,5 @@
+import type { Role } from "@stop-out/engine";
+
 /**
  * Fund card text, one per role (spec: Engine spec, Fund cards). Cards hold
  * no historical references, so they cannot hint at the episodes.
@@ -10,7 +12,7 @@ export interface CardText {
   wrong: string;
 }
 
-export const CARDS: Record<"macro" | "bank" | "pension" | "balanced", CardText> = {
+export const CARDS: Readonly<Record<Role, CardText>> = {
   macro: {
     title: "Macro",
     job: "Make money in any market. You can be long or short rates and equities.",
