@@ -89,6 +89,18 @@ describe("resolveBankRound", () => {
     expect(bank.bank.run).toBeNull();
   });
 
+  it("keeps a placeholder sleeve through a deposit run so the next round resolves", () => {
+    // All capital goes into HTM, then a certain run in a selloff draws on the $1 AFS sleeves.
+    const all = [{ sleeve: sleeve("a", 50e6), target: { ...NO_POSITIONS, w2: 0.7, w10: 0.3 } }, { sleeve: sleeve("b", 50e6), target: { ...NO_POSITIONS, w2: 0.7, w10: 0.3 } }];
+    const r1 = resolveBankRound({ fund: bankFund, members: all, window: win(c0), bank: { tag: "htm", book: [], runCertain: false, rng: fixedRng(0.99), finalRound: false } });
+    const s1 = r1.members.map((m) => ({ sleeve: m.next, target: m.next.weights }));
+    const r2 = resolveBankRound({ fund: r1.next, members: s1, window: win(up100), bank: { tag: "afs", book: r1.bank.book, runCertain: true, rng: fixedRng(0), finalRound: false } });
+    expect(r2.bank.run).not.toBeNull();
+    for (const m of r2.members) expect(m.next.capital).toBeGreaterThanOrEqual(1);
+    const s2 = r2.members.map((m) => ({ sleeve: m.next, target: m.next.weights }));
+    expect(() => resolveBankRound({ fund: r2.next, members: s2, window: win(c0), bank: { tag: "afs", book: r2.bank.book, runCertain: false, rng: fixedRng(0.99), finalRound: false } })).not.toThrow();
+  });
+
   it("hides a selloff in HTM: book return beats the benchmark while the loss stays unrealized", () => {
     const r = resolveBankRound({ ...base, bank: { tag: "htm", book: [], runCertain: false, rng: fixedRng(0.99), finalRound: false } });
     expect(r.bank.htmPurchases["10y"]).toBeCloseTo(80e6, 0);

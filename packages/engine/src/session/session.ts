@@ -66,6 +66,7 @@ export type SessionEvent = Base &
         tailImpactBp: number;
       }
     | { type: "auction.assigned"; round: number; fundId: string; byMember: Record<string, number> }
+    | { type: "capital.moved"; round: number; fundId: string; moves: CapitalMove[] }
     | { type: "allocation.submitted"; round: number; fundId: string; memberId: string; weights: SleeveWeights }
     | { type: "bank.tagged"; round: number; fundId: string; tag: "afs" | "htm" }
     | { type: "forecast.submitted"; round: number; fundId: string; memberId: string | null; lower: number; upper: number }
@@ -110,6 +111,49 @@ export class EventLog {
   }
 }
 
+// --- Desk head capital moves ---------------------------------------------------
+
+/** The desk head may move up to this share of fund capital between members each round. */
+export const DESK_HEAD_REALLOC_MAX = 0.2;
+
+export interface CapitalMove {
+  from: string;
+  to: string;
+  /** Dollars of capital. */
+  amount: number;
+}
+
+/**
+ * Check a desk head's capital moves against the round's 20% budget (spec:
+ * Round loop, desk huddle). Positions are weights, so a member who receives
+ * capital holds the same mix on a larger base.
+ */
+export function validateCapitalMoves(
+  sleeves: Readonly<Record<string, SleeveState>>,
+  movedSoFar: number,
+  moves: readonly CapitalMove[],
+): { ok: boolean; violations: string[] } {
+  const v: string[] = [];
+  const capital = Object.values(sleeves).reduce((x, y) => x + y.capital, 0);
+  const left = new Map(Object.entries(sleeves).map(([id, x]) => [id, x.capital]));
+  let total = movedSoFar;
+  for (const m of moves) {
+    const from = left.get(m.from);
+    const to = left.get(m.to);
+    if (from === undefined || to === undefined) v.push("moves must be between members of the fund");
+    else if (m.from === m.to) v.push("a move needs two different members");
+    else if (!(m.amount > 0) || !Number.isFinite(m.amount)) v.push("a move needs a positive amount");
+    else if (m.amount > from + 1e-6) v.push(`${m.from} has only $${Math.round(from)} to move`);
+    else {
+      left.set(m.from, from - m.amount);
+      left.set(m.to, to + m.amount);
+      total += m.amount;
+    }
+  }
+  if (total > DESK_HEAD_REALLOC_MAX * capital + 1e-6) v.push(`moves this round may total at most ${DESK_HEAD_REALLOC_MAX * 100}% of fund capital`);
+  return { ok: v.length === 0, violations: v };
+}
+
 // --- State ------------------------------------------------------------------
 
 export interface FundRecord {
@@ -139,6 +183,8 @@ export interface OpenRound {
   tags: Record<string, "afs" | "htm">;
   forecasts: Record<string, { lower: number; upper: number }>;
   auction: OpenAuction | null;
+  /** Capital each fund's desk head has moved between members this round, in dollars. */
+  moved: Record<string, number>;
 }
 
 export interface SessionState {
@@ -172,12 +218,22 @@ export const emptySession = (): SessionState => ({
 export function reduce(prev: SessionState, e: SessionEvent): SessionState {
   // State is plain JSON, so a JSON round-trip is a full copy (no runtime globals needed).
   const s: SessionState = JSON.parse(JSON.stringify(prev));
+  applyEvent(s, e);
+  return s;
+}
+
+/**
+ * Apply one event in place, for an owner that holds the only copy of the
+ * state (the server, where copying a 1,000-player state per event would
+ * dominate the cost). Nothing in the event is aliased into the state.
+ */
+export function applyEvent(s: SessionState, e: SessionEvent): void {
   switch (e.type) {
     case "session.created":
       s.seed = e.seed;
       s.rounds = e.rounds;
       s.format = e.format;
-      s.plan = e.plan ?? null;
+      s.plan = e.plan ? (JSON.parse(JSON.stringify(e.plan)) as ResolvedPlan) : null;
       break;
     case "fund.registered": {
       const each = e.capital / e.memberIds.length;
@@ -194,18 +250,18 @@ export function reduce(prev: SessionState, e: SessionEvent): SessionState {
     case "round.opened":
       s.open = {
         round: e.round, episodeId: e.episodeId, offsetBp: e.offsetBp, finalRound: e.finalRound, runCertain: e.runCertain,
-        locked: false, allocations: {}, tags: {}, forecasts: {},
-        auction: e.auction ? { ...e.auction, bids: {}, cleared: null, assignments: {} } : null,
+        locked: false, allocations: {}, tags: {}, forecasts: {}, moved: {},
+        auction: e.auction ? { offering: e.auction.offering, agentState: { ...e.auction.agentState, tags: [...e.auction.agentState.tags] }, bids: {}, cleared: null, assignments: {} } : null,
       };
       break;
     case "auction.bid.submitted": {
       const a = s.open?.round === e.round && !s.open.locked ? s.open.auction : null;
-      if (a && !a.cleared) a.bids[e.bid.fundId] = e.bid; // bids after the clearing are ignored
+      if (a && !a.cleared) a.bids[e.bid.fundId] = JSON.parse(JSON.stringify(e.bid)) as PlayerAuctionBid; // bids after the clearing are ignored
       break;
     }
     case "auction.cleared": {
       const a = s.open?.round === e.round ? s.open.auction : null;
-      if (a && !a.cleared) a.cleared = { stopOut: e.stopOut, tailImpactBp: e.tailImpactBp, awards: e.playerAwards };
+      if (a && !a.cleared) a.cleared = { stopOut: e.stopOut, tailImpactBp: e.tailImpactBp, awards: { ...e.playerAwards } };
       break;
     }
     case "auction.assigned": {
@@ -215,7 +271,20 @@ export function reduce(prev: SessionState, e: SessionEvent): SessionState {
       const sum = Object.values(e.byMember).reduce((x, y) => x + y, 0);
       const valid =
         award > 0 && Math.abs(sum - award) <= 1 && Object.entries(e.byMember).every(([id, x]) => id in members && x >= 0);
-      if (a && valid) a.assignments[e.fundId] = e.byMember; // an invalid split leaves the pro-rata default
+      if (a && valid) a.assignments[e.fundId] = { ...e.byMember }; // an invalid split leaves the pro-rata default
+      break;
+    }
+    case "capital.moved": {
+      const open = s.open;
+      const rec = s.funds[e.fundId];
+      if (!open || open.round !== e.round || open.locked || !rec) break;
+      const moved = open.moved[e.fundId] ?? 0;
+      if (!validateCapitalMoves(rec.sleeves, moved, e.moves).ok) break; // an invalid set of moves changes nothing
+      for (const m of e.moves) {
+        rec.sleeves[m.from]!.capital -= m.amount;
+        rec.sleeves[m.to]!.capital += m.amount;
+      }
+      open.moved[e.fundId] = moved + e.moves.reduce((x, m) => x + m.amount, 0);
       break;
     }
     case "allocation.submitted":
@@ -223,7 +292,7 @@ export function reduce(prev: SessionState, e: SessionEvent): SessionState {
     case "forecast.submitted": {
       const open = s.open;
       if (!open || open.round !== e.round || open.locked) break; // late input is ignored, as at a real lock
-      if (e.type === "allocation.submitted") (open.allocations[e.fundId] ??= {})[e.memberId] = e.weights;
+      if (e.type === "allocation.submitted") (open.allocations[e.fundId] ??= {})[e.memberId] = { ...e.weights };
       else if (e.type === "bank.tagged") open.tags[e.fundId] = e.tag;
       else if (e.memberId === null) open.forecasts[e.fundId] = { lower: e.lower, upper: e.upper };
       break;
@@ -236,9 +305,9 @@ export function reduce(prev: SessionState, e: SessionEvent): SessionState {
       for (const [fundId, r] of Object.entries(e.results)) {
         const rec = s.funds[fundId];
         if (!rec) continue;
-        rec.fund = r.next;
-        rec.sleeves = r.sleeves;
-        rec.book = r.book;
+        rec.fund = { ...r.next };
+        rec.sleeves = JSON.parse(JSON.stringify(r.sleeves));
+        rec.book = JSON.parse(JSON.stringify(r.book));
         entries.push({
           id: fundId,
           visible: rec.visible,
@@ -252,14 +321,13 @@ export function reduce(prev: SessionState, e: SessionEvent): SessionState {
       break;
     }
     case "flag.raised":
-      s.flags.push(e.flag);
+      s.flags.push({ ...e.flag, subjects: [...e.flag.subjects], rounds: [...e.flag.rounds] });
       break;
     case "sanction.applied":
       if (e.kind === "forfeit") for (const fundId of e.fundIds) for (const round of e.rounds) s.forfeits.push({ fundId, round });
       if (e.kind === "disqualify") s.disqualified.push(...e.fundIds);
       break;
   }
-  return s;
 }
 
 /** The when-issued yield: the 10y where the window opens, quoted to 0.1bp like the bids. */

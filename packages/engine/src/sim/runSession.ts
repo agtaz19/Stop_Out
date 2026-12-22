@@ -9,6 +9,8 @@ import type { SleeveWeights } from "../pricing/instruments.ts";
 import type { Role } from "../roles/mandates.ts";
 import type { Tier } from "../risk/limits.ts";
 import type { RoundEntry } from "../scoring/session.ts";
+import { logUniformCapital, rolesInPlay } from "../session/roster.ts";
+import { auctionMarketState } from "../agents/marketState.ts";
 import {
   autoAuctionRounds,
   autoRoundCount,
@@ -153,13 +155,6 @@ function pick<T extends string>(weights: Readonly<Partial<Record<T, number>>>, r
   return entries[entries.length - 1]![0];
 }
 
-/** Roles in play by session size (spec: Scaling). */
-export const rolesInPlay = (players: number): Role[] =>
-  players < 13 ? ["macro", "balanced"] : players < 41 ? ["macro", "bank", "balanced"] : ["macro", "bank", "pension", "balanced"];
-
-function logUniform(band: readonly [number, number], u: number): number {
-  return Math.round(Math.exp(Math.log(band[0]) + u * (Math.log(band[1]) - Math.log(band[0]))) / 1e6) * 1e6;
-}
 
 /** A standard-length plan of fictional regime windows, with the standard auction rounds. */
 function regimePlan(cfg: SimConfig, rng: Rng): { plan: SessionPlan; regimes: Regime[] } {
@@ -215,7 +210,7 @@ export function simulateSession(cfg: SimConfig): SessionMetrics {
       fundId,
       role,
       tier,
-      capital: logUniform(params.tierBandsUsd[tier], rng.next()),
+      capital: logUniformCapital(params.tierBandsUsd[tier], rng.next()),
       memberIds: Array.from({ length: members }, (_, i) => `${fundId}m${i + 1}`),
       visible: true,
     });
@@ -275,14 +270,7 @@ export function simulateSession(cfg: SimConfig): SessionMetrics {
   for (let r = 1; r <= roundCount; r += 1) {
     const prelim = windowFor(sourceKey(plan.rounds[r - 1]!, r), 0);
     const start = windowStart(prelim);
-    const agentState: AgentMarketState = {
-      tenYearChangeBp: lastChangeBp,
-      tenYearVsAverageBp: 0,
-      slope2s10sBp: (start.curve["10y"] - start.curve["2y"]) / BP,
-      vix: start.vix,
-      dollarChangePct: 0,
-      tags: [],
-    };
+    const agentState: AgentMarketState = auctionMarketState(prelim, { lastTenYearChangeBp: lastChangeBp });
     state = reduce(state, ev(plannedRoundOpening(plan, r, { offsetBp: 0, humanCapital, agentState })));
     const open = state.open!;
     const window: MarketWindow = windowFor(open.episodeId, open.offsetBp);

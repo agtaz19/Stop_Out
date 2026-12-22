@@ -11,3 +11,8 @@ __pycache__/
 # data licensing check is done (see data/README.md).
 data/cache/
 data/episodes/*.json
+
+# Session server event logs
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

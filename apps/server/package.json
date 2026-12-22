@@ -1,0 +1,25 @@
+{
+  "name": "@stop-out/server",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Stop-Out session server: event log, phase timers, locks, resolution, and the client protocol",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/main.ts",
+    "headless": "node --disable-warning=ExperimentalWarning scripts/headless.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@stop-out/engine": "workspace:*",
+    "fastify": "5.12.10",
+    "socket.io": "4.8.4"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "socket.io-client": "4.8.4",
+    "typescript": "5.9.3",
+    "vitest": "3.2.4"
+  }
+}

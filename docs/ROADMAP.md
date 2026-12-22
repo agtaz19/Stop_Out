@@ -75,10 +75,13 @@ v1 simplifications to revisit in calibration: the tail impact persists for the w
 
 ## Phase 4: server
 
-- [ ] Session server: event log persistence, phase timers, lock, resolution, reveal
-- [ ] Each auction round's agent market state built from the episode's analyst panel and tags
-- [ ] Plan storage, round opening from the plan, CSV parsing for uploaded paths, and the preflight run
-- [ ] Moderator role (bulk roster approval, flag triage) and a reconnect-safe client protocol for 1,000 phones on venue Wi-Fi
+- [x] Session server: event log persistence, phase timers, lock, resolution, reveal
+- [x] Each auction round's agent market state built from the episode's analyst panel and tags
+- [x] Plan storage, round opening from the plan, CSV parsing for uploaded paths, and the preflight run
+- [x] Reconnect-safe client protocol: full views on every push, idempotent commands by client id, rate limits
+- [x] Exit: a full simulated session runs headless (30 bots with a server restart in the test suite; 300 and 1,000 bots checked by hand with zero replay mismatches)
+- [ ] Deferred: the moderator role (bulk approval and flag triage by a second facilitator), late joins, capital return for a missed round, and team confirmation of auction award splits
+- [ ] Phase 7 load test confirms 1,000 phones on venue Wi-Fi; headless at 1,000 bots, the lock and resolve takes about 0.45 s
 
 ## Phase 5: clients
 

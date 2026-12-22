@@ -33,6 +33,8 @@ export interface EpisodeFile {
   id: string;
   window: { start: string; end: string; dt_years: number };
   series: Record<string, { daily: Array<[string, number]> }>;
+  /** Pre-window statistics written by the data pipeline (data/build_episodes.py). */
+  derived?: { analyst_panel?: { dgs10?: { vs_1y_avg_bp?: number | null } } };
 }
 
 const SERIES_FOR_TENOR: Record<TenorKey, string> = {

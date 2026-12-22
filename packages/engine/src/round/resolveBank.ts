@@ -28,6 +28,9 @@ import {
   type SleeveState,
 } from "./resolveFund.ts";
 
+/** The AFS sleeve a bank member keeps when everything else sits in the HTM book. */
+export const PLACEHOLDER_SLEEVE_USD = 1;
+
 const BOND_KEYS: ReadonlyArray<["w2" | "w10" | "w30", BondTenor]> = [["w2", "2y"], ["w10", "10y"], ["w30", "30y"]];
 
 export interface BankRoundInput extends FundRoundInput {
@@ -113,7 +116,7 @@ export function resolveBankRound(input: BankRoundInput): BankRoundResult {
     }
     // A member who moves everything into HTM keeps a $1 placeholder sleeve so
     // the AFS round stays well defined; its effect on returns is negligible.
-    const afsCapital = Math.max(1, sleeve.capital - bought);
+    const afsCapital = Math.max(PLACEHOLDER_SLEEVE_USD, sleeve.capital - bought);
     const k = sleeve.capital / afsCapital;
     const rescale = (w: SleeveWeights): SleeveWeights => ({
       w2: w.w2 * k, w10: w.w10 * k, w30: w.w30 * k, equityFutures: w.equityFutures * k, steepener: w.steepener * k,
@@ -177,8 +180,9 @@ export function resolveBankRound(input: BankRoundInput): BankRoundResult {
     const shareOf = totalSleeves > 0 ? weights[i]! / totalSleeves : 1 / afs.members.length;
     let next = addCash(m.next, sleeveCash * shareOf);
     if (sleeveWithdrawal > 0) {
+      // A run can draw a sleeve down to nothing; it keeps the $1 placeholder so the next round is defined.
       const keep = 1 - (sleeveWithdrawal * shareOf) / next.capital;
-      next = { ...next, capital: next.capital * Math.max(0, keep) };
+      next = { ...next, capital: Math.max(PLACEHOLDER_SLEEVE_USD, next.capital * Math.max(0, keep)) };
     }
     m.next = next;
   }

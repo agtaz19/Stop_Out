@@ -1,0 +1,79 @@
+# Stop-Out session server
+
+One Node process runs every room. It is authoritative for phases, timers, locks, limits, prices, agent bids, scoring, and surveillance; clients only send inputs and render views.
+
+## Run
+
+```bash
+pnpm --filter @stop-out/server start
+```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `8080` | HTTP and WebSocket port |
+| `HOST` | `0.0.0.0` | Bind address |
+| `STOPOUT_DB` | `stopout.sqlite` | SQLite event log; rooms are rebuilt from it at start |
+| `STOPOUT_DATA` | the repository's `data/` | Built episode files for curated and custom real rounds |
+
+A full session played by bots over real sockets, for a quick check after a change:
+
+```bash
+pnpm --filter @stop-out/server headless -- --players=60 --rounds=6
+```
+
+It prints the final standings, flags, bot input errors, and the number of replay mismatches (it exits nonzero if any).
+
+## Design
+
+- **Event-sourced.** Every room is a sequence of events in SQLite: the engine's events (draw, rounds, inputs, locks, results, flags, sanctions) and room events (joins, approvals, phase starts, pauses, desk heads, flag reviews). State is rebuilt by replaying the log, so a crash costs at most the inputs in flight. `GET /api/rooms/:code/replay` recomputes every round result from the inputs and reports any difference.
+- **Timers on the server clock.** Each phase has a deadline from the plan's timers. A pause stores the time left; a restart re-arms the timer from the log. Rooms created with `timeScale` below 1 (tests and headless runs only, behind `allowTimeScale`) keep each phase at least 300 ms.
+- **Faults pause the room.** If a phase change throws, the room pauses where it is, the facilitator's view shows the fault, and resuming retries. Other rooms are unaffected.
+- **Desk heads.** The rotation is drawn at registration close. If the scheduled head is not connected when a round opens, the next present member takes the round; the choice is logged.
+- **Surveillance.** Auction-cluster checks run at each clearing and account-integrity checks at each lock. Mirror pairs, copy timing, and auction rings run once at session end, as they were calibrated (docs/CALIBRATION.md).
+- **What each screen sees.** A player sees their own fund, a blinded market without dates or tags, their team's private forecasts once the entry window closes, and the leaderboard only in leaderboard rounds. The host and spectators see aggregates, the top 20, and a histogram. The facilitator sees positions only from each lock. Episodes and offsets are revealed at the final.
+
+## Protocol
+
+### HTTP
+
+| Route | Use |
+| --- | --- |
+| `GET /healthz` | Liveness and room count |
+| `POST /api/plans/check` | Validate a session plan; with `preflight: true`, also run bot sessions on it |
+| `POST /api/plans/csv` | Parse an uploaded market path; returns rows or every error with its line |
+| `POST /api/rooms` | Create a room from a plan. Returns the room code, the facilitator key, and the host key (shown once; only hashes are stored) |
+| `GET /api/rooms/:code` | Public room header (plan name, format, phase, whether registration is open) |
+| `POST /api/rooms/:code/join` | `{ name, deviceId, team?: { create } \| { code }, cid }`. Returns the player id, a player token, and the team's join code |
+| `GET /api/rooms/:code/log` | The full event log (header `x-stopout-key`: facilitator key) |
+| `GET /api/rooms/:code/replay` | Replay check (same header) |
+
+### Socket
+
+Connect with Socket.IO and `auth: { room, role, token | key, deviceId }`. Role is `player` (with the token from join), `host` or `spectator` (host key), or `facilitator` (facilitator key).
+
+The server pushes `view` events: a full view for that screen, sent whenever it changes (players at most every 50 ms, host and facilitator at most every 250 ms). A reconnecting client needs nothing else; the next view is the whole state it needs.
+
+Clients send `cmd` with an acknowledgment callback: `{ type, cid, ...payload }` answered with `{ ok, error? }`. The `cid` is a client-chosen id; a command retried with the same `cid` is applied once and gets the first answer. Each connection may send 10 commands a second.
+
+| Player command | Phase | Payload |
+| --- | --- | --- |
+| `memberForecast` | private forecast | `lower`, `upper` (decimal yield) |
+| `moveCapital` | huddle (desk head) | `moves: [{ from, to, amount }]`, at most 20% of fund capital a round |
+| `tagBank` | huddle (bank desk head) | `tag: "htm" \| "afs"` |
+| `bid` | auction bidding (desk head) | `bid` (competitive tranches or a noncompetitive size) |
+| `assign` | after the clearing (desk head) | `byMember: { playerId: amount }` |
+| `allocation` | trading | `weights` for the player's own sleeve |
+| `fundForecast` | forecast (desk head) | `lower`, `upper` |
+
+| Facilitator command | Payload |
+| --- | --- |
+| `approve`, `reject` | `ids` (player ids or `"pending"`) |
+| `closeRegistration` | `overrides?: { entryId: { role?, tier? } }` |
+| `start`, `next`, `pause`, `resume` | none |
+| `extend` | `seconds` |
+| `sanction` | `kind` (`warning`, `forfeit`, or `disqualify`), `fundIds`, `rounds` (required for a forfeit), `note` |
+| `reviewFlag` | `index`, `outcome: "dismissed" \| "upheld"`, `note` |
+
+## Not in v1
+
+Late joins after registration closes, the moderator role (bulk approval and flag triage by a second facilitator), returning capital for a missed round, and confirming auction award splits with the team before they post.

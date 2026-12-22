@@ -2,11 +2,11 @@
 
 A facilitator-led Treasury and equity trading game for 5 to 1,000 players, run in person or remotely around one shared host monitor. Players join as a team or solo and are assigned a small, mid, or large fund ($5M to $1B). A team splits its fund among its members; a solo player runs the whole fund. Before the event, the facilitator plans every round from curated historical episodes, custom real dates, or fictional markets, starting from a preset and adjusting its parameters. Funds trade against hidden, rules-driven market agents, with real dates hidden. Funds are scored on risk-adjusted excess return against their mandate and on how well calibrated their yield forecasts are.
 
-**Status:** phases 0 to 2 of 0 to 9 are done and phase 3 (calibration) is underway; data gathering is the last build phase (see [docs/ROADMAP.md](docs/ROADMAP.md)). The repository, CI, episode data pipeline, and game engine core are built: pricing, margin, role events, auctions, market agents, house funds, scoring, surveillance, and an event log with replay. A bot simulator now plays full sessions headless for calibration and for preflight checks of a facilitator's plan. The server and clients come next. The full game design is in the shared design spec: [Stop-Out: Game Design Spec](https://claude.ai/artifact/2QjkGqc7zLxyutMdHuRNLQ), with engine mechanics in its [Engine spec tab](https://claude.ai/artifact/2QjkGqc7zLxyutMdHuRNLQ#2ae9412c-4394). Screen mockups are in [Stop-Out Screen Mockups](https://claude.ai/artifact/2TAvXw4j64N63stD9ECHpz). Both are private until shared by their owner; see [docs/README.md](docs/README.md).
+**Status:** phases 0 to 4 of 0 to 9 are done (phase 3 reruns on curated episodes once phase 8 builds them); data gathering is the last build phase (see [docs/ROADMAP.md](docs/ROADMAP.md)). The repository, CI, episode data pipeline, game engine, calibration, and session server are built. The server runs rooms of 5 to 1,000 players from a session plan with an event log in SQLite, and a full session played by bots over real sockets passes headless, including a server restart mid-session. The clients come next. The full game design is in the shared design spec: [Stop-Out: Game Design Spec](https://claude.ai/artifact/2QjkGqc7zLxyutMdHuRNLQ), with engine mechanics in its [Engine spec tab](https://claude.ai/artifact/2QjkGqc7zLxyutMdHuRNLQ#2ae9412c-4394). Screen mockups are in [Stop-Out Screen Mockups](https://claude.ai/artifact/2TAvXw4j64N63stD9ECHpz). Both are private until shared by their owner; see [docs/README.md](docs/README.md).
 
 ## Getting started
 
-Requirements: Node 22 or later, pnpm 10 (`corepack enable`), and Python 3.11 or later. The data pipeline uses only the Python standard library.
+Requirements: Node 22.18 or later (the server runs TypeScript directly and uses the built-in `node:sqlite`), pnpm 10 (`corepack enable`), and Python 3.11 or later. The data pipeline uses only the Python standard library.
 
 ```bash
 pnpm install
@@ -19,6 +19,18 @@ pnpm typecheck && pnpm test
 ```bash
 pnpm test:data
 ```
+
+Run the session server, or play a full session headless with bots:
+
+```bash
+pnpm --filter @stop-out/server start
+```
+
+```bash
+pnpm --filter @stop-out/server headless -- --players=60 --rounds=6
+```
+
+The server's protocol and settings are in [apps/server/README.md](apps/server/README.md).
 
 Build the episode data from FRED, then check it:
 
@@ -277,7 +289,7 @@ The risk vector is DV01 by tenor and equity exposure, measured per $100M of capi
 
 ---
 
-## Architecture (planned)
+## Architecture
 
 ```
  Phones (players)   Shared monitor (host)   Spectator links   Laptop (facilitator)
@@ -292,9 +304,9 @@ The risk vector is DV01 by tenor and equity exposure, measured per $100M of capi
                   Episode data (JSON, prebuilt)
 ```
 
-- **Server:** Node 20, TypeScript, Fastify and Socket.IO. A single process with session state in memory. It is authoritative for prices, locks, limits, and agent bids.
+- **Server (built):** Node 22, TypeScript run directly by Node, Fastify and Socket.IO. A single process with session state in memory. It is authoritative for phases, timers, prices, locks, limits, and agent bids, and pushes each screen a full view of what it may see. See [apps/server/README.md](apps/server/README.md).
 - **Agents:** pure functions of (market state, scheduled bias, seeded draw). They run server-side only.
-- **Event log:** every join, allocation, bid (human and agent), forecast, lock, flag, and sanction is appended to SQLite. Scores and flags are pure functions of the log, so any disputed result can be recomputed exactly.
+- **Event log (built):** every join, allocation, bid (human and agent), forecast, lock, flag, and sanction is appended to SQLite (`node:sqlite`). Rooms are rebuilt from the log after a restart, and scores and flags are pure functions of it, so any disputed result can be recomputed exactly.
 - **Clients:** player (phone), host (shared monitor), spectator (read-only copy of the host view for remote viewers), and facilitator. They are built with Vite and plain CSS design tokens, and charts are hand-built SVG. No UI component kit.
 - **Data:** a build-time Python script pulls FRED series into `data/episodes/*.json`. Nothing calls an external API during a session.
 - **Hosting:** one instance in a region near the players; 1,000 players and their spectators fit in one process (2 vCPU and 4GB of memory as a starting point, confirmed by the phase 7 load test). Players join through a QR code or a 6-character room code.
@@ -331,12 +343,19 @@ stop_out/
 │       ├── src/agents/        # market agents and hidden house funds
 │       ├── src/scoring/       # interval score, percentile ranks, round points, IR*
 │       ├── src/surveillance/  # the four monitors and the chance test that scales them
-│       ├── src/session/       # event log, reducer, replay
-│       ├── src/scenario/      # session plans, presets, fictional markets
+│       ├── src/session/       # event log, reducer, replay, roster draw, desk heads
+│       ├── src/scenario/      # session plans, presets, fictional markets, CSV upload
 │       ├── src/sim/           # bots, regimes, headless sessions, calibration, preflight
 │       ├── scripts/           # calibration report
 │       └── test/
-├── apps/                      # planned: server, player, host, spectator, facilitator
+├── apps/
+│   └── server/                # session server (built); clients are planned
+│       ├── src/room.ts        # one room: phases, timers, commands, recovery
+│       ├── src/views.ts       # what each screen may see
+│       ├── src/server.ts      # HTTP routes, sockets, view pushes
+│       ├── src/store.ts       # SQLite event log
+│       ├── scripts/           # bot client and the headless session
+│       └── test/
 ├── prep/                      # planned: desk prep kit and offline sandbox
 └── docs/
     ├── README.md              # links to the spec and mockups
