@@ -48,6 +48,7 @@ const ENGINE_TYPES = new Set<string>([
   "auction.cleared",
   "auction.assigned",
   "capital.moved",
+  "capital.returned",
   "allocation.submitted",
   "bank.tagged",
   "forecast.submitted",

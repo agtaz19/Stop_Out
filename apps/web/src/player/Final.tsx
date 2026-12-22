@@ -41,7 +41,7 @@ export function Final({ v, offsetMs }: { v: PV; offsetMs: number; send: Conn<PV>
           </div>
           {!st.eligible && (
             <span class="warn" style={{ fontSize: 12 }}>
-              Not eligible for awards (sanction or review outcome).
+              {st.inactive ? "Not eligible for awards: every member missed two rounds in a row." : "Not eligible for awards (sanction or review outcome)."}
             </span>
           )}
         </Section>

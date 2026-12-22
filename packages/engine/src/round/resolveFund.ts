@@ -283,6 +283,22 @@ export function resolveFundRound(input: FundRoundInput): FundRoundResult {
   const equity =
     start.equity !== null && end.equity !== null ? { s0: start.equity, s1: end.equity, dividends: win.equityDividends } : null;
   const results: MemberRoundResult[] = members.map((m) => {
+    // A member with no capital (it all moved to the desk head) holds nothing and earns nothing this round.
+    if (!(m.K > 0)) {
+      const zero = { bonds: { "2y": 0, "10y": 0, "30y": 0 }, equityFutures: 0, cash: 0, repo: 0, steepener: 0, tradingCost: 0 } as SleeveRoundResult["components"];
+      return {
+        memberId: m.sleeve.memberId,
+        return: 0,
+        capitalEnd: 0,
+        appliedWeights: m.applied,
+        tradingCostUsd: 0,
+        forcedSaleCostUsd: 0,
+        awardGainUsd: m.awardGain,
+        components: zero,
+        drawdownStop: false,
+        next: { ...m.sleeve, capital: 0, halfCapital: false },
+      };
+    }
     const base = sleeveRoundReturn({
       weights: m.applied,
       capital: m.K,
@@ -323,7 +339,8 @@ export function resolveFundRound(input: FundRoundInput): FundRoundResult {
 
     const capitalEnd = m.K * (1 + total);
     // The member's return counts the award's entry gain: it runs from capital before the award.
-    const memberReturn = capitalEnd / m.original.capital - 1;
+    // A member who had nothing before an award earns the round's return on the award alone.
+    const memberReturn = m.original.capital > 0 ? capitalEnd / m.original.capital - 1 : total;
     const index = m.sleeve.index * (1 + memberReturn);
     const peak = Math.max(m.sleeve.peak, index);
     const activeIndex = m.sleeve.activeIndex * (1 + memberReturn - benchmark);

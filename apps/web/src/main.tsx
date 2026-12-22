@@ -19,7 +19,12 @@ type Page = { load: () => Promise<{ default: ComponentType<{ code: string }> }>;
 
 function route(path: string): Page | null {
   const [, first = "", code = ""] = path.split("/");
-  const c = decodeURIComponent(code).toUpperCase();
+  let c: string;
+  try {
+    c = decodeURIComponent(code).toUpperCase();
+  } catch {
+    return null;
+  }
   switch (first) {
     case "":
       return { load: () => import("./Home.tsx"), code: "" };

@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   type AgentPanel,
   auctionMarketState,
@@ -59,6 +59,8 @@ import {
   type RoundDetail,
   TENORS,
   applyTailImpact,
+  MISSED_ROUNDS_LIMIT,
+  SESSION_LIMITS,
 } from "@stop-out/engine";
 import type { Clock } from "./clock.ts";
 import { isEngineEvent, type NewRoomEvent, type Phase, type RoomEvent } from "./events.ts";
@@ -74,9 +76,30 @@ const WEIGHT_KEYS = ["w2", "w10", "w30", "equityFutures", "steepener"] as const;
 const FORECAST_BAND: readonly [number, number] = [-0.05, 0.3];
 export const MAX_TEAM_SIZE = 5;
 const MIN_SCALED_PHASE_MS = 300;
+/**
+ * How long after a phase's deadline the server still takes entries, in real
+ * milliseconds. Phones stop taking edits at the deadline, so this only lets
+ * an autosave already in flight over a slow venue network land before the
+ * lock. Nothing new is shown to anyone during it, so it gives no edge.
+ */
+export const LOCK_GRACE_MS = 1000;
 
 export type Result<T extends object = object> = ({ ok: true } & T) | { ok: false; error: string };
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
+
+/**
+ * A record's own entry for a key from outside, or undefined. A plain lookup
+ * of "__proto__" or "constructor" would reach Object.prototype, and writing
+ * through it would change every object in the process.
+ */
+/** Compare two hex digests in constant time. */
+export function sameHash(a: string, b: string): boolean {
+  return a.length === b.length && a.length > 0 && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+}
+
+export function own<T>(rec: Readonly<Record<string, T>>, key: unknown): T | undefined {
+  return typeof key === "string" && Object.hasOwn(rec, key) ? rec[key] : undefined;
+}
 
 /** Returned to a phone that is not yet approved as a player's new device; the client waits and retries. */
 export const DEVICE_PENDING = "this device is waiting for the facilitator's approval";
@@ -185,6 +208,12 @@ export interface RoomState {
   /** When the facilitator confirmed the final awards (only once the session is over and no flag is open). */
   awardsConfirmedAt: number | null;
   lastLockAt: number | null;
+  /** Players who made an entry in the open round (forecast, allocation, or a desk head action). */
+  entered: Record<string, true>;
+  /** Rounds in a row each seated player has made no entry, counted at each lock. */
+  missed: Record<string, number>;
+  /** Funds that went inactive (every member missed two rounds in a row); they stay ranked but lose award eligibility. */
+  inactiveFunds: string[];
   engine: SessionState;
   rounds: RoundRecord[];
   monitor: {
@@ -249,6 +278,9 @@ const emptyState = (roomId: string): RoomState => ({
   announcement: null,
   awardsConfirmedAt: null,
   lastLockAt: null,
+  entered: {},
+  missed: {},
+  inactiveFunds: [],
   engine: emptySession(),
   rounds: [],
   monitor: { vectorsByRound: [], submissionsByRound: [], auctions: [] },
@@ -402,6 +434,7 @@ export class Room {
       case "auction.bid.submitted":
       case "auction.assigned":
       case "capital.moved":
+      case "capital.returned":
         for (const id of fundMembers("fundId" in e ? e.fundId : e.bid.fundId)) c.players.add(id);
         break;
       case "forecast.submitted":
@@ -444,14 +477,21 @@ export class Room {
         if (e.teamId) s.teams[e.teamId]?.memberIds.push(e.playerId);
         break;
       case "player.status":
-        for (const id of e.playerIds) if (s.players[id]) s.players[id].status = e.status;
+        for (const id of e.playerIds) {
+          const p = own(s.players, id);
+          if (p) p.status = e.status;
+        }
         break;
-      case "device.seen":
-        if (s.players[e.playerId] && !s.players[e.playerId]!.devices.includes(e.deviceId)) s.players[e.playerId]!.devices.push(e.deviceId);
+      case "device.seen": {
+        const p = own(s.players, e.playerId);
+        if (p && !p.devices.includes(e.deviceId)) p.devices.push(e.deviceId);
         break;
-      case "player.attested":
-        if (s.players[e.playerId]) s.players[e.playerId]!.attested = true;
+      }
+      case "player.attested": {
+        const p = own(s.players, e.playerId);
+        if (p) p.attested = true;
         break;
+      }
       case "registration.closed":
         s.registrationClosed = true;
         break;
@@ -471,6 +511,7 @@ export class Room {
         if (e.phase === "briefing") {
           s.memberForecasts = {};
           s.submittedAt = {};
+          s.entered = {};
         }
         if (e.phase === "trading") s.tradingOpenedAt = e.at;
         break;
@@ -492,12 +533,12 @@ export class Room {
         s.announcement = e.text ? { text: e.text, at: e.at } : null;
         break;
       case "device.requested": {
-        const p = s.players[e.playerId];
+        const p = own(s.players, e.playerId);
         if (p && !p.pendingDevices.includes(e.deviceId) && !p.devices.includes(e.deviceId)) p.pendingDevices.push(e.deviceId);
         break;
       }
       case "device.reviewed": {
-        const p = s.players[e.playerId];
+        const p = own(s.players, e.playerId);
         if (!p) break;
         p.pendingDevices = p.pendingDevices.filter((d) => d !== e.deviceId);
         if (e.approved && !p.devices.includes(e.deviceId)) p.devices.push(e.deviceId);
@@ -514,6 +555,7 @@ export class Room {
       s.memberForecasts[e.memberId] = { lower: e.lower, upper: e.upper };
     }
     if (e.type === "allocation.submitted" && open && open.round === e.round && !open.locked) s.submittedAt[e.fundId] = e.at;
+    if (open && "round" in e && open.round === e.round && !open.locked) this.noteEntry(e);
     if (e.type === "auction.cleared" && open?.auction && !open.auction.cleared) {
       const bids = Object.values(open.auction.bids).flatMap((b) =>
         b.mode === "competitive" && s.funds[b.fundId]?.house === null ? b.bids.map((x) => ({ fundId: b.fundId, yield: x.yield, size: x.size })) : [],
@@ -534,9 +576,53 @@ export class Room {
     }
     if (e.type === "round.locked" && open && open.round === e.round) {
       this.recordMonitorInputs();
+      this.countMisses();
       s.lastLockAt = e.at;
     }
     if (e.type === "round.resolved" && open) this.recordRound(e);
+  }
+
+  /** Record who made an entry this round; a desk head's fund-level actions count for the desk head. */
+  private noteEntry(e: RoomEvent): void {
+    const s = this.state;
+    const mark = (id: string | undefined) => {
+      if (id && s.players[id]) s.entered[id] = true;
+    };
+    switch (e.type) {
+      case "allocation.submitted":
+        return mark(e.memberId);
+      case "forecast.submitted":
+        return mark(e.memberId ?? s.deskHeads[e.fundId]);
+      case "capital.moved":
+      case "bank.tagged":
+      case "auction.assigned":
+        return mark(s.deskHeads[e.fundId]);
+      case "auction.bid.submitted":
+        return mark(s.deskHeads[e.bid.fundId]);
+    }
+  }
+
+  /**
+   * At each lock, count the rounds in a row each seated player made no entry
+   * (spec: Dropouts and late joins). A fund whose members have all missed two
+   * in a row goes inactive: it stays ranked but loses award eligibility.
+   */
+  private countMisses(): void {
+    const s = this.state;
+    const byFund = new Map<string, string[]>();
+    for (const p of Object.values(s.players)) {
+      if (p.status !== "approved" || !p.fundId || s.funds[p.fundId]?.house !== null) continue;
+      s.missed[p.playerId] = s.entered[p.playerId] ? 0 : (s.missed[p.playerId] ?? 0) + 1;
+      byFund.set(p.fundId, [...(byFund.get(p.fundId) ?? []), p.playerId]);
+    }
+    for (const [fundId, ids] of byFund) {
+      if (ids.every((id) => (s.missed[id] ?? 0) >= MISSED_ROUNDS_LIMIT) && !s.inactiveFunds.includes(fundId)) s.inactiveFunds.push(fundId);
+    }
+  }
+
+  /** Whether a player has missed enough rounds in a row to lose their share or seat. */
+  absent(playerId: string): boolean {
+    return (this.state.missed[playerId] ?? 0) >= MISSED_ROUNDS_LIMIT;
   }
 
   private afterEngine(e: RoomEvent): void {
@@ -684,7 +770,13 @@ export class Room {
       this.timer = null;
       // A timer outlived by a phase change (next, pause, extend) does nothing.
       if (`${this.state.round}:${this.state.phase}:${this.state.phaseAt}` === phaseKey) this.advance();
-    }, end - this.deps.clock.now());
+    }, end + this.graceMs() - this.deps.clock.now());
+  }
+
+  /** The grace after a deadline; a sped-up room keeps it under half its phase. */
+  graceMs(): number {
+    const d = this.state.durationMs ?? 0;
+    return this.state.timeScale < 1 ? Math.min(LOCK_GRACE_MS, Math.floor(d / 2)) : LOCK_GRACE_MS;
   }
 
   private durationFor(phase: Phase): number | null {
@@ -785,11 +877,25 @@ export class Room {
     });
     const heads: Record<string, string> = {};
     for (const [fundId, meta] of Object.entries(s.funds)) {
-      if (meta.house === null) heads[fundId] = deskHeadFor(meta.deskOrder, r, (id) => (this.presence.get(id) ?? 0) > 0);
+      if (meta.house === null) {
+        // The next connected member who has not missed two rounds; failing that, anyone who has not.
+        const present = (id: string) => (this.presence.get(id) ?? 0) > 0 && !this.absent(id);
+        heads[fundId] = deskHeadFor(meta.deskOrder, r, meta.deskOrder.some(present) ? present : (id) => !this.absent(id));
+      }
+    }
+    // A team member who missed two rounds in a row hands their share to the desk head (spec: Dropouts and late joins).
+    const returns: NewRoomEvent[] = [];
+    for (const [fundId, head] of Object.entries(heads)) {
+      if (this.absent(head)) continue;
+      const rec = s.engine.funds[fundId]!;
+      for (const [id, sleeve] of Object.entries(rec.sleeves)) {
+        if (id !== head && sleeve.capital > 0 && this.absent(id)) returns.push({ type: "capital.returned", round: r, fundId, from: id, to: head });
+      }
     }
     this.commit([
       plannedRoundOpening(plan, r, { offsetBp, humanCapital, agentState }),
       { type: "desk.heads", round: r, heads },
+      ...returns,
       { type: "phase.started", round: r, phase: "briefing", durationMs: this.durationFor("briefing") },
     ]);
     this.arm();
@@ -925,6 +1031,9 @@ export class Room {
   join(input: { name: unknown; deviceId: unknown; team?: unknown }): Result<{ playerId: string; token: string; teamCode: string | null }> {
     const s = this.state;
     if (s.registrationClosed) return fail("registration is closed");
+    if (Object.values(s.players).filter((p) => p.status !== "rejected").length >= SESSION_LIMITS.maxPlayers) {
+      return fail(`this room is full (${SESSION_LIMITS.maxPlayers.toLocaleString("en-US")} players)`);
+    }
     const name = cleanName(input.name, 24);
     if (!name) return fail("enter a display name of 1 to 24 characters");
     const deviceId = cleanName(input.deviceId, 64);
@@ -943,7 +1052,7 @@ export class Room {
       events.push({ type: "team.created", teamId, name: teamName, joinCode: teamCode });
     } else if (team && typeof team === "object" && team.code !== undefined) {
       const code = typeof team.code === "string" ? team.code.trim().toUpperCase() : "";
-      teamId = s.teamByCode[code] ?? null;
+      teamId = own(s.teamByCode, code) ?? null;
       if (!teamId) return fail("no team has that code");
       const live = s.teams[teamId]!.memberIds.filter((id) => s.players[id]?.status !== "rejected");
       if (live.length >= MAX_TEAM_SIZE) return fail(`teams have at most ${MAX_TEAM_SIZE} members`);
@@ -961,9 +1070,10 @@ export class Room {
   /** Authenticate a player's connection; a new device is logged for the account-integrity monitor. */
   authenticate(token: unknown, deviceId: unknown): Result<{ playerId: string }> {
     if (typeof token !== "string") return fail("missing token");
-    const playerId = this.state.tokenIndex[sha256(token)];
+    const playerId = own(this.state.tokenIndex, sha256(token));
     if (!playerId) return fail("unknown player token");
-    const player = this.state.players[playerId]!;
+    const player = own(this.state.players, playerId);
+    if (!player) return fail("unknown player token");
     if (player.status === "rejected") return fail("this entry was not approved");
     const device = cleanName(deviceId, 64);
     if (!device) return fail("missing device id");
@@ -979,14 +1089,14 @@ export class Room {
   }
 
   checkKey(kind: "facilitator" | "host", key: unknown): boolean {
-    if (typeof key !== "string") return false;
+    if (typeof key !== "string" || key.length > 256) return false;
     const h = sha256(key);
-    return h === this.state.facilitatorKeyHash || (kind === "host" && h === this.state.hostKeyHash);
+    return sameHash(h, this.state.facilitatorKeyHash) || (kind === "host" && sameHash(h, this.state.hostKeyHash));
   }
 
   /** Accept the rules sheet's attestation; once is enough, and a repeat is a no-op. */
   attest(playerId: string): Result {
-    const p = this.state.players[playerId];
+    const p = own(this.state.players, playerId);
     if (!p) return fail("unknown player");
     if (p.status === "rejected") return fail("this entry was not approved");
     if (!p.attested) this.commit([{ type: "player.attested", playerId }]);
@@ -1016,7 +1126,7 @@ export class Room {
   }
 
   reviewDevice(playerId: unknown, deviceId: unknown, approved: unknown): Result {
-    const p = typeof playerId === "string" ? this.state.players[playerId] : undefined;
+    const p = own(this.state.players, playerId);
     if (!p || typeof deviceId !== "string" || !p.pendingDevices.includes(deviceId)) return fail("no such device request");
     if (typeof approved !== "boolean") return fail("approved must be true or false");
     this.commit([{ type: "device.reviewed", playerId: p.playerId, deviceId, approved }]);
@@ -1026,7 +1136,7 @@ export class Room {
   setStatus(ids: unknown, status: "approved" | "rejected"): Result<{ count: number }> {
     if (this.state.registrationClosed) return fail("registration is closed");
     const all = ids === "pending" ? Object.values(this.state.players).filter((p) => p.status === "pending").map((p) => p.playerId) : ids;
-    if (!Array.isArray(all) || !all.every((x) => typeof x === "string" && this.state.players[x])) return fail("unknown player ids");
+    if (!Array.isArray(all) || !all.every((x) => own(this.state.players, x) !== undefined)) return fail("unknown player ids");
     if (all.length) this.commit([{ type: "player.status", playerIds: all as string[], status }]);
     return { ok: true, count: all.length };
   }
@@ -1061,6 +1171,7 @@ export class Room {
     if (overrides && typeof overrides === "object") {
       for (const [k, v] of Object.entries(overrides as Record<string, DrawOverride>)) {
         if (!entries.some((e) => e.entryId === k)) return fail(`override for unknown entry ${k}`);
+        if (typeof v !== "object" || v === null) return fail(`override for ${k} must name a role or a tier`);
         const roles: Role[] = ["macro", "bank", "pension", "balanced"];
         if (v.role !== undefined && !roles.includes(v.role)) return fail(`unknown role ${String(v.role)}`);
         if (v.tier !== undefined && !["small", "mid", "large"].includes(v.tier)) return fail(`unknown tier ${String(v.tier)}`);
@@ -1129,7 +1240,7 @@ export class Room {
     const kind = kinds.find((k) => k === input.kind);
     if (!kind) return fail("kind must be warning, forfeit, or disqualify");
     const ids = input.fundIds;
-    if (!Array.isArray(ids) || ids.length === 0 || !ids.every((x) => typeof x === "string" && this.state.engine.funds[x]?.visible)) return fail("unknown fund ids");
+    if (!Array.isArray(ids) || ids.length === 0 || !ids.every((x) => own(this.state.engine.funds, x)?.visible === true)) return fail("unknown fund ids");
     const rounds = Array.isArray(input.rounds) ? input.rounds : [];
     if (!rounds.every((r) => Number.isInteger(r) && r >= 1 && r <= this.state.engine.rounds)) return fail("rounds out of range");
     if (kind === "forfeit" && rounds.length === 0) return fail("a forfeit names its rounds");
@@ -1154,7 +1265,7 @@ export class Room {
   /** The player's fund, if the player may act now in one of the given phases. */
   private seat(playerId: string, phases: readonly Phase[], deskHead = false): Result<{ fundId: string }> {
     const s = this.state;
-    const p = s.players[playerId];
+    const p = own(s.players, playerId);
     if (!p || p.status !== "approved" || !p.fundId) return fail("you are not seated in a fund");
     if (!phases.includes(s.phase) || !s.engine.open || s.engine.open.locked) return fail(`not open now (phase: ${s.phase})`);
     if (s.pausedRemainingMs !== null) return fail("the timer is paused");

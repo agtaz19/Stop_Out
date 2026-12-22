@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { usd, yieldPct } from "../lib/format.ts";
 import type { Conn } from "../lib/net.ts";
 import { appliedWeights, checkAllocation, dv01Usd, estimatedTradingCost, holdsText, INSTRUMENTS, MANDATES, pooledMargin, REPO_HAIRCUT, type SleeveWeights, STEP } from "../lib/risk.ts";
-import { type Fund, Foot, LimitBar, PhoneHead, type PV, Section, type SendState, SendStatus, Stat } from "./parts.tsx";
+import { remainingMs } from "../lib/time.ts";
+import { type Fund, Foot, LimitBar, PhoneHead, type PV, Section, type SendState, SendStatus, Stat, useClosed } from "./parts.tsx";
 
 type Props = { v: PV; offsetMs: number; send: Conn<PV>["send"] };
 type Key = keyof SleeveWeights;
@@ -10,6 +11,8 @@ type Key = keyof SleeveWeights;
 const LABEL: Record<Key, string> = { w2: "2y Treasury", w10: "10y Treasury", w30: "30y Treasury", equityFutures: "S&P 500 futures", steepener: "2s10s steepener" };
 const ROLE_PLURAL = { macro: "macro funds", bank: "banks", pension: "pensions", balanced: "balanced funds" } as const;
 const AUTOSAVE_MS = 1200;
+/** A draft changed this close to the bell is sent at once, so it lands before the lock. */
+const LAST_CALL_MS = 300;
 
 const round = (x: number) => Math.round(x * 1e4) / 1e4;
 
@@ -41,6 +44,7 @@ export function Trading({ v, offsetMs, send }: Props) {
   const bonds = w.w2 + w.w10 + w.w30;
   const drawdown = me.activeIndex / me.activePeak - 1;
   const award = v.auction?.myAward ?? 0;
+  const closed = useClosed(v, offsetMs);
 
   // Autosave: a valid draft is sent shortly after the last change; the last saved draft counts at lock.
   const save = async (weights: SleeveWeights, text: string) => {
@@ -53,10 +57,12 @@ export function Trading({ v, offsetMs, send }: Props) {
     } else setState({ kind: "error", error: r.error });
   };
   useEffect(() => {
-    if (!check.ok || JSON.stringify(w) === sent.current) return;
-    const t = setTimeout(() => save(w, "Draft saved"), AUTOSAVE_MS);
+    if (closed || !check.ok || JSON.stringify(w) === sent.current) return;
+    const left = remainingMs(v.room, Date.now(), offsetMs);
+    const wait = left === null ? AUTOSAVE_MS : Math.max(0, Math.min(AUTOSAVE_MS, left - LAST_CALL_MS));
+    const t = setTimeout(() => save(w, "Draft saved"), wait);
     return () => clearTimeout(t);
-  }, [w, check.ok]);
+  }, [w, check.ok, closed]);
 
   const allowed = (k: Key) => (k === "steepener" ? mandate.steepener : k === "equityFutures" ? mandate.equityRange[0] !== 0 || mandate.equityRange[1] !== 0 : true);
   const bump = (k: Key, sign: 1 | -1) => setW({ ...w, [k]: round(w[k] + sign * STEP[k]) });
@@ -101,7 +107,7 @@ export function Trading({ v, offsetMs, send }: Props) {
             </div>
             {allowed(k) ? (
               <div class="ctl">
-                <button class="btn-step" type="button" aria-label={`Decrease ${LABEL[k]}`} onClick={() => bump(k, -1)}>
+                <button class="btn-step" type="button" aria-label={`Decrease ${LABEL[k]}`} disabled={closed} onClick={() => bump(k, -1)}>
                   −
                 </button>
                 <input
@@ -109,10 +115,11 @@ export function Trading({ v, offsetMs, send }: Props) {
                   style={{ background: "none", border: "none", padding: 0 }}
                   aria-label={`${LABEL[k]} weight, percent`}
                   inputMode="decimal"
+                  disabled={closed}
                   value={`${w[k] < 0 ? "\u2212" : ""}${Math.round(Math.abs(w[k]) * 100)}%`}
                   onChange={(e) => type(k, e.currentTarget.value)}
                 />
-                <button class="btn-step" type="button" aria-label={`Increase ${LABEL[k]}`} onClick={() => bump(k, 1)}>
+                <button class="btn-step" type="button" aria-label={`Increase ${LABEL[k]}`} disabled={closed} onClick={() => bump(k, 1)}>
                   +
                 </button>
               </div>
@@ -151,7 +158,7 @@ export function Trading({ v, offsetMs, send }: Props) {
         )}
       </section>
       <Foot>
-        <button class="btn-primary" type="button" disabled={!check.ok || state.kind === "busy"} onClick={() => save(w, "Submitted")}>
+        <button class="btn-primary" type="button" disabled={closed || !check.ok || state.kind === "busy"} onClick={() => save(w, "Submitted")}>
           Submit allocation
         </button>
         {state.kind === "ok" ? (
@@ -161,6 +168,7 @@ export function Trading({ v, offsetMs, send }: Props) {
         ) : (
           <SendStatus state={state} />
         )}
+        {closed && <span class="note">Trading is closed. Your last saved draft counts at the lock.</span>}
         {state.kind === "idle" && <span class="note">Nothing saved yet: with no entry, your current positions carry over.</span>}
       </Foot>
     </main>

@@ -2,9 +2,9 @@ import { resolvePlan, type SessionPlan } from "@stop-out/engine";
 import { describe, expect, it } from "vitest";
 import { fictionalPlan } from "../scripts/headless.ts";
 import { ManualClock } from "../src/clock.ts";
-import { Room } from "../src/room.ts";
+import { LOCK_GRACE_MS, Room } from "../src/room.ts";
 import { EventStore } from "../src/store.ts";
-import { facilitatorView, hostView, playerView } from "../src/views.ts";
+import { computeStandings, facilitatorView, hostView, playerView } from "../src/views.ts";
 
 const SECOND = 1000;
 const timers = { briefing: 45, privateForecast: 15, huddle: 60, auctionBidding: 60, trading: 120, forecast: 30, debrief: 90 };
@@ -109,7 +109,8 @@ describe("phases and timers", () => {
     const t0 = clock.now();
     room.start();
     expect(room.deadline()).toBe(t0 + timers.briefing * SECOND);
-    clock.advance(timers.briefing * SECOND - 1);
+    // The bell rings at the deadline; the phase ends after the grace for entries in flight.
+    clock.advance(timers.briefing * SECOND + LOCK_GRACE_MS - 1);
     expect(room.state.phase).toBe("briefing");
     clock.advance(1);
     expect(room.state.phase).toBe("privateForecast");
@@ -127,7 +128,7 @@ describe("phases and timers", () => {
     expect(room.deadline()).toBe(clock.now() + 35 * SECOND);
     expect(room.extend(20).ok).toBe(true);
     expect(room.deadline()).toBe(clock.now() + 55 * SECOND);
-    clock.advance(55 * SECOND);
+    clock.advance(55 * SECOND + LOCK_GRACE_MS);
     expect(room.state.phase).toBe("privateForecast");
   });
 
@@ -174,6 +175,29 @@ describe("player inputs", () => {
     expect(room.submitFundForecast(head, 0.03, 0.05).ok).toBe(true);
     runTo(room, clock, "debrief");
     expect(room.state.engine.history.length).toBe(1);
+  });
+
+  it("counts an allocation that lands after the bell but inside the grace", () => {
+    const { room, clock, store } = setup({ players: 12 });
+    room.closeRegistration();
+    room.start();
+    const fundId = room.state.players.P1!.fundId!;
+    const role = room.state.engine.funds[fundId]!.fund.role;
+    const first = role === "macro" ? { w10: 1 } : { equityFutures: 0.6, w10: 0.4 };
+    const late = role === "macro" ? { w10: 0.5 } : { equityFutures: 0.5, w10: 0.3 };
+    runTo(room, clock, "trading");
+    expect(room.submitAllocation("P1", first).ok).toBe(true);
+    clock.advance(room.deadline()! - clock.now() + LOCK_GRACE_MS / 2);
+    expect(room.state.phase).toBe("trading");
+    expect(room.submitAllocation("P1", late).ok).toBe(true);
+    clock.advance(LOCK_GRACE_MS);
+    expect(room.state.phase).toBe("forecast");
+    expect(room.submitAllocation("P1", first).ok).toBe(false);
+    runTo(room, clock, "debrief");
+    const log = store.load(room.state.roomId);
+    const lockAt = log.findIndex((e) => e.type === "round.locked");
+    const mine = log.slice(0, lockAt).filter((e) => e.type === "allocation.submitted" && e.memberId === "P1");
+    expect(mine.at(-1)).toMatchObject({ weights: { w10: late.w10 } });
   });
 
   it("does not apply a retried command twice", () => {
@@ -355,13 +379,71 @@ describe("phase 5 additions", () => {
   });
 });
 
+describe("missed rounds", () => {
+  /** Play rounds where only the listed players make an entry (a private forecast). */
+  function playRounds(room: Room, clock: ManualClock, rounds: number, active: (round: number) => string[]) {
+    for (let i = 0; i < rounds; i += 1) {
+      runTo(room, clock, "privateForecast");
+      for (const id of active(room.state.round)) expect(room.submitMemberForecast(id, 0.03, 0.05).ok).toBe(true);
+      runTo(room, clock, "debrief");
+    }
+  }
+
+  it("returns a team member's capital to the desk head after two missed rounds", () => {
+    const { room, clock, store, deps } = setup({ players: 12, teams: [3], rounds: 4 });
+    room.closeRegistration();
+    room.start();
+    const fundId = room.state.players.P1!.fundId!;
+    playRounds(room, clock, 1, () => ["P1", "P3"]);
+    expect(room.state.missed.P2).toBe(1);
+    playRounds(room, clock, 1, () => ["P1", "P3"]);
+    expect(room.state.missed.P2).toBe(2);
+    const before = Object.fromEntries(Object.entries(room.state.engine.funds[fundId]!.sleeves).map(([id, x]) => [id, x.capital]));
+    runTo(room, clock, "briefing"); // round 3 opens
+    const head = room.state.deskHeads[fundId]!;
+    expect(head).not.toBe("P2");
+    const after = room.state.engine.funds[fundId]!.sleeves;
+    expect(after.P2!.capital).toBe(0);
+    expect(after[head]!.capital).toBeCloseTo(before[head]! + before.P2!, 6);
+    expect(room.state.inactiveFunds).not.toContain(fundId);
+    // The round resolves with an empty share, and P2 is back in once they make an entry.
+    playRounds(room, clock, 1, () => ["P1", "P2", "P3"]);
+    expect(room.fault).toBeNull();
+    expect(room.state.engine.history.length).toBe(3);
+    expect(room.state.missed.P2).toBe(0);
+    expect(Number.isFinite(room.state.engine.funds[fundId]!.sleeves.P2!.capital)).toBe(true);
+    expect(room.replayCheck()).toEqual([]);
+    // Recovery rebuilds the same counts from the log.
+    const again = Room.restore(deps, room.state.roomId, store.load(room.state.roomId));
+    expect(again.state.missed).toEqual(room.state.missed);
+    expect(again.state.engine.funds[fundId]!.sleeves.P2!.capital).toBe(room.state.engine.funds[fundId]!.sleeves.P2!.capital);
+  });
+
+  it("marks a fund inactive after two missed rounds; it stays ranked without award eligibility", () => {
+    const { room, clock } = setup({ players: 12, rounds: 3 });
+    room.closeRegistration();
+    room.start();
+    const everyone = Object.keys(room.state.players);
+    // P1 plays round 1, then misses rounds 2 and 3.
+    playRounds(room, clock, 1, () => everyone);
+    playRounds(room, clock, 2, () => everyone.filter((id) => id !== "P1"));
+    const fundId = room.state.players.P1!.fundId!;
+    expect(room.state.inactiveFunds).toEqual([fundId]);
+    const st = computeStandings(room)!;
+    const mine = st.find((x) => x.fundId === fundId)!;
+    expect(mine).toMatchObject({ inactive: true, eligible: false });
+    expect(st.filter((x) => x.inactive)).toHaveLength(1);
+    expect(playerView(room, "P1", st, clock.now())!.me.missedRounds).toBe(2);
+  });
+});
+
 describe("CSV cells", () => {
   it("quotes separators and defuses formulas in typed names", async () => {
     const { resultsCsv } = await import("../src/exports.ts");
     const { room } = setup({ players: 12 });
     room.state.funds.F1 = { entryId: "solo:P1", name: '=HYPERLINK("x"), Inc', deskOrder: ["P1"], house: null };
     const row = resultsCsv(room, [
-      { fundId: "F1", name: '=HYPERLINK("x"), Inc', role: "macro", tier: "mid", rank: 1, percentile: 1, total: 1, roundPoints: 1, riskAdjustedPoints: 0, forecastPoints: 0, penaltyPoints: 0, eligible: true, penalties: { drawdownStops: 0, marginShortfalls: 0, marginShortfallPoints: 0, blowUps: 0 }, solo: true, relaunched: false },
+      { fundId: "F1", name: '=HYPERLINK("x"), Inc', role: "macro", tier: "mid", rank: 1, percentile: 1, total: 1, roundPoints: 1, riskAdjustedPoints: 0, forecastPoints: 0, penaltyPoints: 0, eligible: true, inactive: false, penalties: { drawdownStops: 0, marginShortfalls: 0, marginShortfallPoints: 0, blowUps: 0 }, solo: true, relaunched: false },
     ]).split("\n")[1]!;
     expect(row).toContain(`"'=HYPERLINK(""x""), Inc"`);
   });

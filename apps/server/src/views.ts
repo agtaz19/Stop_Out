@@ -41,6 +41,8 @@ export interface Standing {
   forecastPoints: number;
   penaltyPoints: number;
   eligible: boolean;
+  /** Every member missed two rounds in a row at some point: ranked, but not eligible for awards. */
+  inactive: boolean;
   /** Penalties across the session, for the leaderboard's penalty column. */
   penalties: { drawdownStops: number; marginShortfalls: number; marginShortfallPoints: number; blowUps: number };
   solo: boolean;
@@ -83,7 +85,8 @@ export function computeStandings(room: Room): Standing[] | null {
       riskAdjustedPoints: x.riskAdjustedPoints,
       forecastPoints: x.forecastPoints,
       penaltyPoints: x.penaltyPoints,
-      eligible: eligible.get(x.id) ?? false,
+      eligible: (eligible.get(x.id) ?? false) && !s.inactiveFunds.includes(x.id),
+      inactive: s.inactiveFunds.includes(x.id),
       penalties: pen,
       solo: s.funds[x.id]?.entryId?.startsWith("solo:") ?? false,
       relaunched: pen.blowUps > 0,
@@ -112,8 +115,22 @@ function roomHeader(room: Room, now: number) {
   };
 }
 
+// Parts of a view that are the same for every player and fixed once made are built once, not once per phone.
+const marketCache = new WeakMap<Room, { key: string; value: ReturnType<typeof buildMarketView> }>();
+const summaryCache = new WeakMap<RoundRecord, Map<string, ReturnType<typeof buildRoundSummary>>>();
+
 /** The open round's market as players see it: blinded levels, no dates, no tags. */
 function marketView(room: Room) {
+  const open = room.state.engine.open;
+  const key = open ? `${open.round}|${open.episodeId}|${open.offsetBp}` : "";
+  const hit = marketCache.get(room);
+  if (hit && hit.key === key) return hit.value;
+  const value = buildMarketView(room);
+  marketCache.set(room, { key, value });
+  return value;
+}
+
+function buildMarketView(room: Room) {
   const s = room.state;
   const open = s.engine.open;
   const w = room.openWindow();
@@ -168,6 +185,15 @@ function auctionResult(room: Room) {
 
 function roundSummary(r: RoundRecord | undefined, reveal: boolean, debrief: string | null = null) {
   if (!r) return null;
+  let byKey = summaryCache.get(r);
+  if (!byKey) summaryCache.set(r, (byKey = new Map()));
+  const key = `${reveal}|${debrief ?? ""}`;
+  let value = byKey.get(key);
+  if (!value) byKey.set(key, (value = buildRoundSummary(r, reveal, debrief)));
+  return value;
+}
+
+function buildRoundSummary(r: RoundRecord, reveal: boolean, debrief: string | null) {
   return {
     round: r.round,
     path10y: r.path10y,
@@ -218,7 +244,7 @@ export function playerView(room: Room, playerId: string, standings: Standing[] |
   const base = {
     kind: "player" as const,
     room: roomHeader(room, now),
-    me: { playerId, name: p.name, status: p.status, attested: p.attested, team: team ? { name: team.name, joinCode: team.joinCode } : null, fundId: p.fundId },
+    me: { playerId, name: p.name, status: p.status, attested: p.attested, missedRounds: s.missed[playerId] ?? 0, team: team ? { name: team.name, joinCode: team.joinCode } : null, fundId: p.fundId },
   };
   const fundId = p.fundId;
   const rec = fundId ? s.engine.funds[fundId] : undefined;
@@ -238,6 +264,7 @@ export function playerView(room: Room, playerId: string, standings: Standing[] |
     activePeak: x.activePeak,
     draft: thisRound ? (open.allocations[fundId]?.[x.memberId] ?? null) : null,
     connected: room.isConnected(x.memberId),
+    missedRounds: s.missed[x.memberId] ?? 0,
   }));
   const teamForecasts =
     thisRound && AFTER_PRIVATE.has(s.phase)
@@ -417,6 +444,7 @@ export function facilitatorView(room: Room, standings: Standing[] | null, now: n
       devices: p.devices.length,
       connected: room.isConnected(p.playerId),
       attested: p.attested,
+      missedRounds: s.missed[p.playerId] ?? 0,
     })),
     teams: Object.values(s.teams).map((t) => ({ teamId: t.teamId, name: t.name, members: t.memberIds.length })),
     funds: Object.entries(s.engine.funds).map(([fundId, rec]) => ({
@@ -433,6 +461,7 @@ export function facilitatorView(room: Room, standings: Standing[] | null, now: n
       submittedMembers: open && open.round === s.round ? Object.keys(open.allocations[fundId] ?? {}).length : 0,
       connectedMembers: Object.keys(rec.sleeves).filter((id) => room.isConnected(id)).length,
       relaunched: s.rounds.some((r) => (r.results[fundId]?.penalties.blowUps ?? 0) > 0),
+      inactive: s.inactiveFunds.includes(fundId),
       openFlag: s.engine.flags.some((f, i) => !s.flagReviews[i] && f.subjects.includes(fundId)),
       deviceRequest: Object.keys(rec.sleeves).some((id) => (s.players[id]?.pendingDevices.length ?? 0) > 0),
       positions: positions(fundId),

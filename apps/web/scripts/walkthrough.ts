@@ -8,9 +8,16 @@
  *   node apps/web/scripts/walkthrough.ts [outDir]
  *
  * Needs Chromium for Playwright 1.63 (npx playwright install chromium).
- * Exits non-zero on any failed step, browser error, bot error, or replay mismatch.
+ * Every captured screen is also scanned with axe-core for WCAG 2.1 A and AA
+ * problems, and every phone screen is checked for sideways scrolling at
+ * 320, 360, and 412 px wide (small iPhone, common Android widths). The
+ * findings go to a11y.json in the output directory.
+ *
+ * Exits non-zero on any failed step, browser error, bot error, replay
+ * mismatch, accessibility violation, or phone screen wider than the viewport.
  */
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import type { SessionPlan } from "@stop-out/engine";
 import { chromium } from "playwright";
@@ -24,6 +31,18 @@ const out = resolve(process.argv[2] ?? "walkthrough");
 mkdirSync(out, { recursive: true });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const failures: string[] = [];
+const AXE = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
+const PHONE_WIDTHS = [320, 360, 412];
+interface Finding {
+  rule: string;
+  impact: string | null;
+  help: string;
+  screens: string[];
+  targets: string[];
+}
+const findings = new Map<string, Finding>();
+const overflow: string[] = [];
+const scanned: Record<string, { passes: number; violations: number }> = {};
 
 const BRIEFING = `## CONSUMER PRICE INDEX · RELEASE
 # Table A. Percent changes in CPI for All Urban Consumers (CPI-U), U.S. city average
@@ -71,9 +90,10 @@ async function main() {
   const code = created.roomCode;
 
   const browser = await chromium.launch();
-  const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
-  const monCtx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
-  const conCtx = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  // bypassCSP lets the audit inject axe-core; the app itself runs under the server's policy.
+  const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, bypassCSP: true });
+  const monCtx = await browser.newContext({ viewport: { width: 1600, height: 900 }, bypassCSP: true });
+  const conCtx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, bypassCSP: true });
   const phone = await phoneCtx.newPage();
   const monitor = await monCtx.newPage();
   const consolePage = await conCtx.newPage();
@@ -81,9 +101,55 @@ async function main() {
     page.on("pageerror", (e) => failures.push(`${name} page error: ${e.message}`));
     page.on("console", (m) => m.type() === "error" && failures.push(`${name} console error: ${m.text()}`));
   }
+  const audit = async (page: typeof phone, name: string) => {
+    if (!(await page.evaluate(() => "axe" in window))) await page.addScriptTag({ content: AXE });
+    const result = (await page.evaluate(() =>
+      (window as unknown as { axe: { run: (ctx: unknown, opts: unknown) => Promise<unknown> } }).axe.run(document, {
+        runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
+      }),
+    )) as { passes: unknown[]; violations: Array<{ id: string; impact: string | null; help: string; nodes: Array<{ target: string[] }> }> };
+    scanned[name] = { passes: result.passes.length, violations: result.violations.length };
+    for (const v of result.violations) {
+      const f = findings.get(v.id) ?? { rule: v.id, impact: v.impact, help: v.help, screens: [], targets: [] };
+      f.screens.push(name);
+      for (const n of v.nodes) {
+        const t = n.target.join(" ");
+        if (!f.targets.includes(t) && f.targets.length < 12) f.targets.push(t);
+      }
+      findings.set(v.id, f);
+    }
+  };
+  const fits = async (page: typeof phone, name: string) => {
+    const size = page.viewportSize()!;
+    for (const width of PHONE_WIDTHS) {
+      await page.setViewportSize({ width, height: size.height });
+      await sleep(60);
+      const wide = await page.evaluate(() => {
+        const doc = document.documentElement;
+        if (doc.scrollWidth <= doc.clientWidth + 1) return null;
+        // Name the widest element so the finding points at the culprit.
+        let worst = "";
+        let right = doc.clientWidth;
+        for (const el of document.body.querySelectorAll("*")) {
+          const r = el.getBoundingClientRect();
+          if (r.right > right + 1) {
+            right = r.right;
+            worst = `${el.tagName.toLowerCase()}${el.className && typeof el.className === "string" ? "." + el.className.trim().split(/\s+/).join(".") : ""}`;
+          }
+        }
+        return `${doc.scrollWidth}px (${worst})`;
+      });
+      if (wide) overflow.push(`${name} at ${width}px: ${wide}`);
+      if (width === 320) await page.screenshot({ path: join(out, "narrow", `${name}-320.png`), fullPage: true });
+    }
+    await page.setViewportSize(size);
+  };
+  mkdirSync(join(out, "narrow"), { recursive: true });
   const shot = async (page: typeof phone, name: string, full = false) => {
     await sleep(350);
     await page.screenshot({ path: join(out, `${name}.png`), fullPage: full });
+    await audit(page, name);
+    if (page === phone) await fits(page, name);
   };
   const step = async (label: string, fn: () => Promise<unknown>) => {
     try {
@@ -92,6 +158,13 @@ async function main() {
       failures.push(`${label}: ${(e as Error).message.split("\n")[0]}`);
     }
   };
+
+  // The plan editor and the spectator view are scanned too.
+  const plannerPage = await conCtx.newPage();
+  await plannerPage.goto(`${url}/plan`);
+  await plannerPage.getByRole("heading", { name: "Check" }).waitFor({ timeout: 5000 });
+  await shot(plannerPage, "00-plan-editor", true);
+  await plannerPage.close();
 
   await monitor.goto(`${url}/host/${code}#key=${encodeURIComponent(created.hostKey)}`);
   await consolePage.goto(`${url}/console/${code}#key=${encodeURIComponent(created.facilitatorKey)}&host=${encodeURIComponent(created.hostKey)}`);
@@ -243,7 +316,19 @@ async function main() {
     await phone.getByText("The rounds, revealed").waitFor({ timeout: 5000 });
   });
 
+  await step("spectator view", async () => {
+    const watch = await monCtx.newPage();
+    await watch.goto(`${url}/watch/${code}#key=${encodeURIComponent(created.hostKey)}`);
+    await sleep(800);
+    await shot(watch, "33-spectator-final");
+    await watch.close();
+  });
+
   for (const b of bots) for (const e of b.errors) failures.push(`bot ${b.opts.name}: ${e}`);
+  const a11y = [...findings.values()].sort((a, b) => a.rule.localeCompare(b.rule));
+  writeFileSync(join(out, "a11y.json"), `${JSON.stringify({ violations: a11y, overflow, scanned }, null, 2)}\n`);
+  for (const f of a11y) failures.push(`a11y ${f.rule} (${f.impact}) on ${f.screens.length} screens: ${f.help}; e.g. ${f.targets.slice(0, 3).join(" | ")}`);
+  for (const o of overflow) failures.push(`overflow ${o}`);
   const replay = (await (await fetch(`${url}/api/rooms/${code}/replay`, { headers: { "x-stopout-key": created.facilitatorKey } })).json()) as { mismatches: unknown[] };
   if (replay.mismatches.length) failures.push(`replay mismatches: ${replay.mismatches.length}`);
 

@@ -196,7 +196,9 @@ function Submissions({ v }: { v: FV }) {
           </thead>
           <tbody>
             {funds.map((f) => {
-              const notes = [f.relaunched && "Relaunched", f.openFlag && "Flag open", f.deviceRequest && "Device request"].filter(Boolean).join(" · ");
+              const missing = v.players.filter((p) => p.fundId === f.fundId && p.missedRounds > 0);
+              const away = missing.length && !f.inactive ? `${missing.map((p) => `${p.name} missed ${p.missedRounds}`).join(", ")}` : "";
+              const notes = [f.inactive && "Inactive: no award", away, f.relaunched && "Relaunched", f.openFlag && "Flag open", f.deviceRequest && "Device request"].filter(Boolean).join(" · ");
               return (
                 <tr>
                   <th scope="row" style={{ fontWeight: 500 }}>

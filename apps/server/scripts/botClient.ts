@@ -15,7 +15,7 @@ import { io, type Socket } from "socket.io-client";
 
 /** The slice of the player view a bot reads. */
 interface PlayerViewLike {
-  room: { round: number; phase: string };
+  room: { round: number; phase: string; endsAt: number | null };
   me: { playerId: string; fundId: string | null };
   fund: null | {
     fundId: string;
@@ -36,6 +36,23 @@ export interface BotOptions {
   team?: { create: string } | { code: string };
   strategy: Strategy;
   seed: string;
+  /** Simulated one-way network delay: each command and its answer wait 0 to this many ms. */
+  latencyMs?: number;
+  /** Socket transports; venue networks that block WebSockets fall back to long polling. */
+  transports?: ("websocket" | "polling")[];
+  /** Revise the allocation once more just before the trading deadline, as a hurried player does. */
+  lateRevision?: boolean;
+}
+
+/** One allocation a bot sent, and what the server said. */
+export interface SentAllocation {
+  round: number;
+  weights: SleeveWeights;
+  sentAt: number;
+  /** The trading deadline the bot saw when it sent (server clock). */
+  endsAt: number | null;
+  ok: boolean | null;
+  error?: string;
 }
 
 type Ack = { ok: boolean; error?: string } & Record<string, unknown>;
@@ -53,7 +70,11 @@ export class BotPlayer {
   playerId = "";
   teamCode: string | null = null;
   readonly errors: string[] = [];
+  readonly allocations: SentAllocation[] = [];
+  /** When this bot first saw each phase ("round:phase"), by its own clock. */
+  readonly seen = new Map<string, number>();
   actions = 0;
+  reconnects = 0;
   private readonly done = new Set<string>();
   private readonly rng: Rng;
   private cidN = 0;
@@ -84,14 +105,20 @@ export class BotPlayer {
     return new Promise((resolve, reject) => {
       const s = io(this.opts.url, {
         auth: { room: this.opts.code, role: "player", token: this.token, deviceId: this.deviceId },
-        transports: ["websocket"],
+        transports: this.opts.transports ?? ["websocket"],
         reconnectionDelay: 100,
+        reconnectionDelayMax: 1000,
       });
       this.socket = s;
+      s.io.on("reconnect", () => {
+        this.reconnects += 1;
+      });
       // Bots accept the rules sheet as soon as they connect, as players do in the lobby.
       s.once("connect", () => void this.cmd("attest", {}).then(() => resolve()));
       s.once("connect_error", (e) => reject(e));
       s.on("view", (v: PlayerViewLike) => {
+        const k = `${v.room.round}:${v.room.phase}`;
+        if (!this.seen.has(k)) this.seen.set(k, Date.now());
         this.view = v;
         void this.act(v);
       });
@@ -102,11 +129,40 @@ export class BotPlayer {
     this.socket?.close();
   }
 
-  private cmd(type: string, payload: Record<string, unknown>): Promise<Ack> {
+  /** Drop the connection, as a phone does when it loses Wi-Fi, and come back after a while. */
+  dropFor(ms: number): void {
     const s = this.socket;
-    if (!s) return Promise.resolve({ ok: false, error: "not connected" });
+    if (!s) return;
+    s.disconnect();
+    setTimeout(() => {
+      this.reconnects += 1;
+      s.connect();
+    }, ms);
+  }
+
+  private delay(): Promise<void> {
+    const l = this.opts.latencyMs ?? 0;
+    return l > 0 ? new Promise((r) => setTimeout(r, Math.random() * l)) : Promise.resolve();
+  }
+
+  private async cmd(type: string, payload: Record<string, unknown>): Promise<Ack> {
+    const s = this.socket;
+    if (!s) return { ok: false, error: "not connected" };
     const cid = `${this.playerId}-${++this.cidN}`;
-    return new Promise((resolve) => s.timeout(5000).emit("cmd", { type, cid, ...payload }, (err: unknown, r: Ack) => resolve(err ? { ok: false, error: "timeout" } : r)));
+    await this.delay();
+    const r = await new Promise<Ack>((resolve) => s.timeout(5000).emit("cmd", { type, cid, ...payload }, (err: unknown, a: Ack) => resolve(err ? { ok: false, error: "timeout" } : a)));
+    await this.delay();
+    return r;
+  }
+
+  private async allocate(weights: SleeveWeights): Promise<Ack> {
+    const v = this.view;
+    const rec: SentAllocation = { round: v?.room.round ?? 0, weights, sentAt: Date.now(), endsAt: v?.room.endsAt ?? null, ok: null };
+    this.allocations.push(rec);
+    const r = await this.cmd("allocation", { weights });
+    rec.ok = r.error === "timeout" ? null : r.ok;
+    if (!r.ok && r.error) rec.error = r.error;
+    return r;
   }
 
   private async act(v: PlayerViewLike): Promise<void> {
@@ -145,7 +201,18 @@ export class BotPlayer {
         break;
       }
       case "trading":
-        if (me) r = await this.cmd("allocation", { weights: botTarget(s, view, me.capital, 0.1 * this.rng.normal()) });
+        if (me) {
+          r = await this.allocate(botTarget(s, view, me.capital, 0.1 * this.rng.normal()));
+          const endsAt = v.room.endsAt;
+          if (this.opts.lateRevision && typeof endsAt === "number") {
+            // A second thought sent 0 to 250 ms before the bell: the case a lock must not drop.
+            const wait = endsAt - Date.now() - Math.random() * 250;
+            if (wait > 0) await new Promise((res) => setTimeout(res, wait));
+            const late = await this.allocate(botTarget(s, view, me.capital, 0.1 * this.rng.normal()));
+            this.actions += 1;
+            if (!late.ok) this.errors.push(`${key} late revision: ${late.error}`);
+          }
+        }
         break;
       case "forecast":
         if (f.iAmDeskHead) r = await this.cmd("fundForecast", botForecast(s, view));

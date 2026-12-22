@@ -104,7 +104,8 @@ export function resolveBankRound(input: BankRoundInput): BankRoundResult {
   const purchases: Partial<Record<BondTenor, number>> = {};
   let purchaseCost = 0;
   const members = landed.map(({ sleeve, target }) => {
-    if (tag === "afs") return { sleeve, target };
+    // A member with no capital buys nothing; it must not be handed a placeholder dollar.
+    if (tag === "afs" || !(sleeve.capital > 0)) return { sleeve, target };
     let bought = 0;
     const afsTarget: SleeveWeights = { ...target };
     for (const [key, tenor] of BOND_KEYS) {
@@ -179,7 +180,7 @@ export function resolveBankRound(input: BankRoundInput): BankRoundResult {
   for (const [i, m] of afs.members.entries()) {
     const shareOf = totalSleeves > 0 ? weights[i]! / totalSleeves : 1 / afs.members.length;
     let next = addCash(m.next, sleeveCash * shareOf);
-    if (sleeveWithdrawal > 0) {
+    if (sleeveWithdrawal > 0 && next.capital > 0) {
       // A run can draw a sleeve down to nothing; it keeps the $1 placeholder so the next round is defined.
       const keep = 1 - (sleeveWithdrawal * shareOf) / next.capital;
       next = { ...next, capital: Math.max(PLACEHOLDER_SLEEVE_USD, next.capital * Math.max(0, keep)) };

@@ -9,9 +9,9 @@ Ten weeks to a pilot is an estimate for one or two part-time developers. Each ph
 | 2 | Engine core | Done (merged) | The spec's worked examples pass as unit tests |
 | 3 | Calibration | Done (merged; reruns on real windows in phase 8) | No passive strategy in the top quartile; bid-to-cover 2.3 to 2.6; under 1 false flag per session |
 | 4 | Server | Done (merged) | A full simulated session runs headless |
-| 5 | Clients | Done (branch `p5/clients`) | Each screen matches its mockup |
-| 6 | Prep kit and content templates | Not started | The glossary and worked examples are reviewed by a second person |
-| 7 | Testing | Not started | No dropped locks with 1,000 bots plus spectators |
+| 5 | Clients | Done (merged; real-phone check in the pilot) | Each screen matches its mockup |
+| 6 | Prep kit and content templates | Built (merged; second-person review open) | The glossary and worked examples are reviewed by a second person |
+| 7 | Testing and hardening | Done (branch `p7/hardening`) | No dropped locks with 1,000 bots plus spectators |
 | 8 | Data gathering (last) | Not started | All 9 game and 5 practice windows build with full coverage; every episode pack is reviewed by a second person; calibration checks rerun on real windows |
 | 9 | Pilot | Not started | One 5-person remote session and one 50+ in-person session with no forced restarts |
 
@@ -80,8 +80,9 @@ v1 simplifications to revisit in calibration: the tail impact persists for the w
 - [x] Plan storage, round opening from the plan, CSV parsing for uploaded paths, and the preflight run
 - [x] Reconnect-safe client protocol: full views on every push, idempotent commands by client id, rate limits
 - [x] Exit: a full simulated session runs headless (30 bots with a server restart in the test suite; 300 and 1,000 bots checked by hand with zero replay mismatches)
-- [ ] Deferred: the moderator role (bulk approval and flag triage by a second facilitator), late joins, capital return for a missed round, and team confirmation of auction award splits
-- [ ] Phase 7 load test confirms 1,000 phones on venue Wi-Fi; headless at 1,000 bots, the lock and resolve takes about 0.45 s
+- [x] Capital return for a missed round (phase 7)
+- [ ] Deferred: the moderator role (bulk approval and flag triage by a second facilitator), late joins (v1 closes registration before round 1), and team confirmation of auction award splits
+- [x] Phase 7 load test: 1,000 bots and 50 spectators over real sockets with a server crash, no dropped locks (see docs/TESTING.md). Venue Wi-Fi is tested in the pilot
 
 ## Phase 5: clients
 
@@ -90,7 +91,8 @@ v1 simplifications to revisit in calibration: the tail impact persists for the w
 - [x] Facilitator console: start, pause, extend, skip; registration with role and tier overrides; submissions; announcements; flag review with sanctions; new-device approval; awards confirmation and CSV exports
 - [x] Facilitator plan editor: preset picker, parameter fields with bounds, per-round market builder (fictional, curated, custom dates, CSV upload) with a live chart and realism warnings, the plan check and preflight, and room creation
 - [x] Exit: each screen matches its mockup (checked against screenshots from a full browser session; `pnpm --filter @stop-out/web walkthrough`)
-- [ ] Phase 7: accessibility pass (screen reader labels are in; contrast and focus order still need a review) and phone testing on iOS Safari and Android Chrome
+- [x] Phase 7: accessibility scan (axe-core, WCAG 2.1 A and AA) on every walkthrough screen, and phone layouts at 320, 360, and 412 px with no sideways scrolling
+- [ ] Pilot: the manual checklist in docs/TESTING.md on a real iPhone (Safari) and Android phone (Chrome), with VoiceOver and TalkBack
 
 ## Phase 6: prep kit and content templates
 
@@ -100,6 +102,18 @@ v1 simplifications to revisit in calibration: the tail impact persists for the w
 - [x] Templates for briefings (CPI, payrolls, FOMC, auction preview, custom) and debrief cards, with a writer guide; FOMC redlines render as struck and inserted words on the monitor and phones
 - [ ] Practice windows are fixed fictional draws, one per regime, until phase 8 builds the five reserved real windows; then the sandbox switches to them and the analyst toolkit gets their unblinded data
 - [ ] Exit: the glossary and worked examples are reviewed by a second person
+
+## Phase 7: testing and hardening
+
+- [x] Load and fault test: 1,000 bots and 50 spectators over real sockets, with network latency, drops and reconnects, a share of clients on HTTP long-polling, last-second entries, and a server crash mid-trading; every entry acknowledged before the deadline is in the lock (`scripts/loadtest.ts`)
+- [x] Lock grace: entries that arrive up to 1 s after the bell still count, so an entry sent on time is never lost in flight; phones close their inputs at the bell and send any unsaved draft in the last 300 ms
+- [x] Missed rounds: a member who sends nothing in two straight rounds has their capital moved to the desk head; a fund whose members all miss two straight rounds is ranked but cannot win an award
+- [x] Replay at 1,000 players went from 47 s to under 1 s; shared views are built once per push
+- [x] Fuzzing: hostile payloads for every command, malformed HTTP bodies, URLs, and handshakes; prototype-pollution guards
+- [x] Engine property tests: auction clearing, ranks, interval scores, session points, bond pricing, allocation checks, and round resolution over random cases; found and fixed resolution of a member with no capital
+- [x] Hardening: an optional organizer key for room creation and preflights, a cap on open rooms and on players per room, constant-time key checks, security headers, and preflights in a worker thread (a 1,000-player preflight blocked the server for 35 s)
+- [x] Accessibility scan and narrow-phone layouts in the browser walkthrough
+- [x] Exit: no dropped locks with 1,000 bots plus spectators
 
 ## Phase 8: data gathering (last)
 

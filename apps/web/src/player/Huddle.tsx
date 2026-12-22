@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 import { usd, yieldPct } from "../lib/format.ts";
 import type { Conn } from "../lib/net.ts";
-import { DeskHeadNote, type Fund, Foot, PhoneHead, type PV, Section, type SendState, SendStatus } from "./parts.tsx";
+import { DeskHeadNote, type Fund, Foot, PhoneHead, type PV, Section, type SendState, SendStatus, useClosed } from "./parts.tsx";
 
 type Props = { v: PV; offsetMs: number; send: Conn<PV>["send"] };
 
@@ -19,7 +19,7 @@ export function Huddle({ v, offsetMs, send }: Props) {
       </PhoneHead>
       <ForecastBars v={v} />
       {f.role === "bank" && <BankTag v={v} send={send} />}
-      {f.members.length > 1 ? <MoveCapital v={v} f={f} send={send} next={next} /> : <Foot note={next} />}
+      {f.members.length > 1 ? <MoveCapital v={v} f={f} send={send} next={next} offsetMs={offsetMs} /> : <Foot note={next} />}
     </main>
   );
 }
@@ -109,7 +109,8 @@ export function movesFromDeltas(deltas: Record<string, number>): { from: string;
   return moves;
 }
 
-function MoveCapital({ v, f, send, next }: { v: PV; f: Fund; send: Props["send"]; next: string }) {
+function MoveCapital({ v, f, send, next, offsetMs }: { v: PV; f: Fund; send: Props["send"]; next: string; offsetMs: number }) {
+  const closed = useClosed(v, offsetMs);
   const [deltas, setDeltas] = useState<Record<string, number>>({});
   const [state, setState] = useState<SendState>({ kind: "idle" });
   const allowed = MOVE_SHARE * f.capital;
@@ -180,7 +181,7 @@ function MoveCapital({ v, f, send, next }: { v: PV; f: Fund; send: Props["send"]
       <Foot note={next}>
         {head && (
           <>
-            <button class="btn-primary" type="button" disabled={pending === 0 || Math.abs(net) > 1 || used > allowed + 1 || state.kind === "busy"} onClick={confirm}>
+            <button class="btn-primary" type="button" disabled={closed || pending === 0 || Math.abs(net) > 1 || used > allowed + 1 || state.kind === "busy"} onClick={confirm}>
               Confirm moves
             </button>
             <SendStatus state={state} />

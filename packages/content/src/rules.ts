@@ -4,6 +4,7 @@ import {
   BLOW_UP_PENALTY,
   DRAWDOWN_STOP_PENALTY,
   marginShortfallPenalty,
+  MISSED_ROUNDS_LIMIT,
   RELAUNCH_SEED,
 } from "@stop-out/engine";
 
@@ -105,7 +106,7 @@ export function rulesSheet(opts: RulesOptions = {}): RuleSection[] {
     { title: "What you cannot see", text: "Other funds' positions, bids, and forecasts until the end. Some market participants are never shown." },
     {
       title: "If you disconnect",
-      text: "Your last saved entries count, and your positions stay in place. Rejoin on the same device. On a team, if you miss two rounds in a row, your capital goes back to the desk head.",
+      text: `Your last saved entries count, and your positions stay in place. Rejoin on the same device. A round with no entry from you (no forecast, trade, or desk head action) counts as missed. On a team, miss ${MISSED_ROUNDS_LIMIT} in a row and your capital goes back to the desk head; a solo fund that misses ${MISSED_ROUNDS_LIMIT} in a row stays ranked but loses award eligibility. Entries sent in the last second before the bell still count.`,
     },
     {
       title: "Your tools",

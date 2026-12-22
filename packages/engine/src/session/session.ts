@@ -67,6 +67,8 @@ export type SessionEvent = Base &
       }
     | { type: "auction.assigned"; round: number; fundId: string; byMember: Record<string, number> }
     | { type: "capital.moved"; round: number; fundId: string; moves: CapitalMove[] }
+    /** A member who missed two rounds in a row: their whole share goes to the desk head, outside the 20% budget. */
+    | { type: "capital.returned"; round: number; fundId: string; from: string; to: string }
     | { type: "allocation.submitted"; round: number; fundId: string; memberId: string; weights: SleeveWeights }
     | { type: "bank.tagged"; round: number; fundId: string; tag: "afs" | "htm" }
     | { type: "forecast.submitted"; round: number; fundId: string; memberId: string | null; lower: number; upper: number }
@@ -138,6 +140,12 @@ export class EventLog {
 }
 
 // --- Desk head capital moves ---------------------------------------------------
+
+/**
+ * Rounds in a row without an entry before a team member's capital returns to
+ * the desk head, or a fund goes inactive (spec: Dropouts and late joins).
+ */
+export const MISSED_ROUNDS_LIMIT = 2;
 
 /** The desk head may move up to this share of fund capital between members each round. */
 export const DESK_HEAD_REALLOC_MAX = 0.2;
@@ -311,6 +319,17 @@ export function applyEvent(s: SessionState, e: SessionEvent): void {
         rec.sleeves[m.to]!.capital += m.amount;
       }
       open.moved[e.fundId] = moved + e.moves.reduce((x, m) => x + m.amount, 0);
+      break;
+    }
+    case "capital.returned": {
+      const open = s.open;
+      const rec = s.funds[e.fundId];
+      if (!open || open.round !== e.round || open.locked || !rec) break;
+      const from = rec.sleeves[e.from];
+      const to = rec.sleeves[e.to];
+      if (!from || !to || e.from === e.to) break;
+      to.capital += from.capital;
+      from.capital = 0;
       break;
     }
     case "allocation.submitted":
@@ -500,7 +519,8 @@ export function replay(
   windowFor: (episodeId: string, offsetBp: number) => MarketWindow,
   tolerance = 1e-12,
 ): { state: SessionState; mismatches: ReplayMismatch[] } {
-  let state = emptySession();
+  // The replay owns its state, so events apply in place; a copy per event made a 1,000-player session take a minute.
+  const state = emptySession();
   const mismatches: ReplayMismatch[] = [];
   for (const e of events) {
     if (e.type === "auction.cleared" && state.open?.auction && !state.open.auction.cleared) {
@@ -534,7 +554,7 @@ export function replay(
         }
       }
     }
-    state = reduce(state, e);
+    applyEvent(state, e);
   }
   return { state, mismatches };
 }

@@ -1,11 +1,12 @@
 import { useState } from "preact/hooks";
 import { yieldPct } from "../lib/format.ts";
 import type { Conn } from "../lib/net.ts";
-import { DeskHeadNote, Foot, PercentField, PhoneHead, type PV, Section, type SendState, SendStatus } from "./parts.tsx";
+import { DeskHeadNote, Foot, PercentField, PhoneHead, type PV, Section, type SendState, SendStatus, useClosed } from "./parts.tsx";
 
 type Props = { v: PV; offsetMs: number; send: Conn<PV>["send"] };
 
-function RangeForm({ v, send, initial, command, cta, note }: { v: PV; send: Props["send"]; initial: { lower: number; upper: number } | null; command: string; cta: string; note: string }) {
+function RangeForm({ v, offsetMs, send, initial, command, cta, note }: { v: PV; offsetMs: number; send: Props["send"]; initial: { lower: number; upper: number } | null; command: string; cta: string; note: string }) {
+  const closed = useClosed(v, offsetMs);
   const [lower, setLower] = useState<number | null>(initial?.lower ?? null);
   const [upper, setUpper] = useState<number | null>(initial?.upper ?? null);
   const [state, setState] = useState<SendState>(initial ? { kind: "ok", at: Date.now(), text: "Saved" } : { kind: "idle" });
@@ -40,7 +41,7 @@ function RangeForm({ v, send, initial, command, cta, note }: { v: PV; send: Prop
         )}
       </Section>
       <Foot note={note}>
-        <button class="btn-primary" type="button" disabled={lower === null || upper === null || bad || state.kind === "busy"} onClick={submit}>
+        <button class="btn-primary" type="button" disabled={closed || lower === null || upper === null || bad || state.kind === "busy"} onClick={submit}>
           {cta}
         </button>
         <SendStatus state={state} />
@@ -56,6 +57,7 @@ export function PrivateForecast({ v, offsetMs, send }: Props) {
       <PhoneHead v={v} offsetMs={offsetMs} />
       <RangeForm
         v={v}
+        offsetMs={offsetMs}
         send={send}
         initial={v.inputs?.memberForecast ?? null}
         command="memberForecast"
@@ -86,7 +88,7 @@ export function FundForecast({ v, offsetMs, send }: Props) {
         )}
       </Section>
       {f.iAmDeskHead ? (
-        <RangeForm v={v} send={send} initial={v.inputs?.fundForecast ?? median} command="fundForecast" cta="Submit fund forecast" note="Forecasts are scored on the interval score: width plus misses." />
+        <RangeForm v={v} offsetMs={offsetMs} send={send} initial={v.inputs?.fundForecast ?? median} command="fundForecast" cta="Submit fund forecast" note="Forecasts are scored on the interval score: width plus misses." />
       ) : (
         <Foot note="Nothing to enter. Talk the range through with your desk head." />
       )}

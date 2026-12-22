@@ -7,6 +7,15 @@ import { remainingMs, useNow } from "../lib/time.ts";
 export type PV = PlayerView;
 export type Fund = NonNullable<PV["fund"]>;
 
+/**
+ * Whether the phase's bell has rung on this phone. Entries stop here; the
+ * server still takes for a second after the bell anything already in flight.
+ */
+export function useClosed(v: PV, offsetMs: number): boolean {
+  const now = useNow();
+  return v.room.pausedRemainingMs === null && v.room.endsAt !== null && remainingMs(v.room, now, offsetMs) === 0;
+}
+
 /** Opens the fund card; the fund line in every header is its button. */
 export const OpenCard = createContext<(() => void) | null>(null);
 
@@ -18,16 +27,24 @@ export function PhoneHead({ v, offsetMs, phase, children }: { v: PV; offsetMs: n
   const me = f?.members.find((m) => m.playerId === v.me.playerId);
   const stress = v.market?.stress ?? 1;
   const paused = v.room.pausedRemainingMs !== null;
+  const closed = useClosed(v, offsetMs);
   const openCard = useContext(OpenCard);
+  const label = phase ?? PHASE_LABEL[v.room.phase] ?? v.room.phase;
+  // Changes only at a phase change, pause, or the bell, so a screen reader announces those and not the ticking timer.
+  const status = `${v.room.round > 0 ? `Round ${v.room.round} of ${v.room.rounds}, ` : ""}${label}${paused ? ", paused" : closed ? ", closed" : ""}`;
   return (
     <header class="phone-head">
+      <span class="sr-only" aria-live="polite">
+        {status}
+      </span>
       <div class="row">
         <div style={{ display: "flex", gap: 10, alignItems: "baseline" }}>
           {v.room.round > 0 && <span class="round">R{v.room.round}/{v.room.rounds}</span>}
           <span class="phase">{(phase ?? PHASE_LABEL[v.room.phase] ?? v.room.phase).toUpperCase()}</span>
         </div>
         {left !== null && (
-          <span class="timer" aria-label={paused ? "Timer paused" : "Time left"} style={paused ? { color: "var(--muted)" } : undefined}>
+          <span class="timer" role="timer" style={paused ? { color: "var(--muted)" } : undefined}>
+            <span class="sr-only">{paused ? "Timer paused at " : "Time left "}</span>
             {clock(left)}
           </span>
         )}
@@ -46,8 +63,28 @@ export function PhoneHead({ v, offsetMs, phase, children }: { v: PV; offsetMs: n
         </div>
       )}
       {paused && <div style={{ fontSize: 12, color: "var(--muted)" }}>Paused by the facilitator.</div>}
+      {f && v.me.missedRounds > 0 && <MissedNote missed={v.me.missedRounds} team={f.members.length > 1} emptied={me?.capital === 0} />}
       {children}
     </header>
+  );
+}
+
+/** The dropout rule, shown once a player has let a round pass with no entry (spec: Dropouts and late joins). */
+function MissedNote({ missed, team, emptied }: { missed: number; team: boolean; emptied: boolean }) {
+  const text =
+    missed >= 2
+      ? team
+        ? emptied
+          ? "You missed two rounds in a row, so your capital went to the desk head. Make an entry to rejoin; the desk head can move capital back."
+          : "You missed two rounds in a row. Make an entry this round to stay in."
+        : "Your fund missed two rounds in a row: it stays ranked but is no longer eligible for awards."
+      : team
+        ? "You made no entry last round. Miss two in a row and your capital goes to the desk head."
+        : "You made no entry last round. Miss two in a row and your fund loses award eligibility.";
+  return (
+    <div role="status" style={{ fontSize: 12, color: "var(--warn)" }}>
+      {text}
+    </div>
   );
 }
 

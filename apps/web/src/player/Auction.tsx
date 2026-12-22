@@ -3,7 +3,7 @@ import { useMemo, useState } from "preact/hooks";
 import { CLASS_LABEL, usd, usdM } from "../lib/format.ts";
 import type { Conn } from "../lib/net.ts";
 import { MANDATES } from "../lib/risk.ts";
-import { DeskHeadNote, type Fund, Foot, LimitBar, PhoneHead, type PV, Section, type SendState, SendStatus } from "./parts.tsx";
+import { DeskHeadNote, type Fund, Foot, LimitBar, PhoneHead, type PV, Section, type SendState, SendStatus, useClosed } from "./parts.tsx";
 
 type Props = { v: PV; offsetMs: number; send: Conn<PV>["send"] };
 type Row = { yield: string; size: string };
@@ -29,6 +29,7 @@ export function Auction({ v, offsetMs, send }: Props) {
   });
   const [ncSize, setNcSize] = useState(prior?.mode === "noncompetitive" ? String(prior.size / 1e6) : "");
   const [state, setState] = useState<SendState>(prior ? { kind: "ok", at: Date.now(), text: "Bids submitted" } : { kind: "idle" });
+  const closed = useClosed(v, offsetMs);
 
   const bid: PlayerAuctionBid | null = useMemo(() => {
     if (mode === "noncompetitive") {
@@ -146,7 +147,7 @@ export function Auction({ v, offsetMs, send }: Props) {
             </span>
           </Section>
           <Foot note="Bids are sealed. Results appear before trading opens.">
-            <button class="btn-primary" type="button" disabled={!check?.ok || state.kind === "busy"} onClick={submit}>
+            <button class="btn-primary" type="button" disabled={closed || !check?.ok || state.kind === "busy"} onClick={submit}>
               Submit bids{total > 0 ? ` · ${usd(total)}` : ""}
             </button>
             <SendStatus state={state} />

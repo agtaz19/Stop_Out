@@ -95,6 +95,7 @@ function roundWindow(r: RoundPlan, i: number): { w: MarketWindow | null; errors:
 export default function PlanApp() {
   const [d, setD] = useState<Draft>(loadDraft);
   const [episodes, setEpisodes] = useState<string[]>([]);
+  const organizer = useOrganizerKey();
   useEffect(() => {
     try {
       localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
@@ -137,8 +138,9 @@ export default function PlanApp() {
           <Rounds plan={plan} setPlan={setPlan} episodes={episodes} players={d.players} />
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
-          <Check plan={fullPlan} players={d.players} />
-          <Create plan={fullPlan} />
+          {organizer.required && <OrganizerKey organizer={organizer} />}
+          <Check plan={fullPlan} players={d.players} headers={organizer.headers} />
+          <Create plan={fullPlan} headers={organizer.headers} />
           <section class="panel" aria-label="Fixed rules">
             <h2>Fixed rules</h2>
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: "var(--muted)", display: "flex", flexDirection: "column", gap: 4 }}>
@@ -473,13 +475,61 @@ function RoundEditor({ i, r, episodes, onChange, onRemove, onMove }: { i: number
   );
 }
 
-function Check({ plan, players }: { plan: SessionPlan; players: number }) {
+const ORGANIZER_KEY = "stopout:organizer";
+
+interface Organizer {
+  required: boolean;
+  key: string;
+  setKey: (k: string) => void;
+  headers: Record<string, string>;
+}
+
+/** The server's organizer key, kept for this tab only, when the server asks for one. */
+function useOrganizerKey(): Organizer {
+  const [required, setRequired] = useState(false);
+  const [key, setKeyState] = useState(() => {
+    try {
+      return sessionStorage.getItem(ORGANIZER_KEY) ?? "";
+    } catch {
+      return "";
+    }
+  });
+  useEffect(() => {
+    getJson<{ keyRequired?: boolean }>("/api/organizer")
+      .then((r) => setRequired(r.keyRequired === true))
+      .catch(() => setRequired(false));
+  }, []);
+  const setKey = (k: string) => {
+    setKeyState(k);
+    try {
+      sessionStorage.setItem(ORGANIZER_KEY, k);
+    } catch {
+      // Storage blocked: the key lives only in this page.
+    }
+  };
+  const headers = useMemo((): Record<string, string> => (key ? { "x-stopout-admin": key } : {}), [key]);
+  return { required, key, setKey, headers };
+}
+
+function OrganizerKey({ organizer }: { organizer: Organizer }) {
+  return (
+    <section class="panel" aria-label="Organizer key">
+      <h2>Organizer key</h2>
+      <label class="stack">
+        <span style={{ fontSize: 13 }}>This server needs its organizer key to create rooms and run preflights.</span>
+        <input class="field" type="password" autoComplete="off" value={organizer.key} onInput={(e) => organizer.setKey(e.currentTarget.value)} />
+      </label>
+    </section>
+  );
+}
+
+function Check({ plan, players, headers }: { plan: SessionPlan; players: number; headers: Record<string, string> }) {
   const [res, setRes] = useState<{ errors: string[]; warnings: string[]; preflight: PreflightReport | null } | null>(null);
   const [busy, setBusy] = useState<"check" | "preflight" | null>(null);
   const run = async (pre: boolean) => {
     setBusy(pre ? "preflight" : "check");
     try {
-      const r = await postJson<{ ok: boolean; error?: string; errors?: string[]; warnings?: string[]; preflight?: PreflightReport | null }>("/api/plans/check", { plan, players, preflight: pre });
+      const r = await postJson<{ ok: boolean; error?: string; errors?: string[]; warnings?: string[]; preflight?: PreflightReport | null }>("/api/plans/check", { plan, players, preflight: pre }, headers);
       setRes(r.ok ? { errors: r.errors ?? [], warnings: r.warnings ?? [], preflight: r.preflight ?? null } : { errors: [r.error ?? "check failed"], warnings: [], preflight: null });
     } catch {
       setRes({ errors: ["could not reach the server"], warnings: [], preflight: null });
@@ -558,7 +608,7 @@ function Check({ plan, players }: { plan: SessionPlan; players: number }) {
   );
 }
 
-function Create({ plan }: { plan: SessionPlan }) {
+function Create({ plan, headers }: { plan: SessionPlan; headers: Record<string, string> }) {
   const [autoApprove, setAutoApprove] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -567,7 +617,7 @@ function Create({ plan }: { plan: SessionPlan }) {
     setBusy(true);
     setError(null);
     try {
-      const r = await postJson<{ ok: boolean; error?: string; roomCode: string; facilitatorKey: string; hostKey: string }>("/api/rooms", { plan, autoApprove });
+      const r = await postJson<{ ok: boolean; error?: string; roomCode: string; facilitatorKey: string; hostKey: string }>("/api/rooms", { plan, autoApprove }, headers);
       if (r.ok) {
         saveKey("facilitator", r.roomCode, r.facilitatorKey);
         saveKey("host", r.roomCode, r.hostKey);

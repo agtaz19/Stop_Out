@@ -12,10 +12,10 @@ const csv = (rows: unknown[][]): string => rows.map((r) => r.map(cell).join(",")
 /** Final or current standings with every score part (spec: Facilitator console, exports). */
 export function resultsCsv(room: Room, standings: Standing[] | null): string {
   const s = room.state;
-  const rows: unknown[][] = [["rank", "fund", "role", "tier", "members", "total", "round_points", "risk_adjusted_points", "forecast_points", "penalty_points", "drawdown_stops", "margin_shortfalls", "blow_ups", "eligible"]];
+  const rows: unknown[][] = [["rank", "fund", "role", "tier", "members", "total", "round_points", "risk_adjusted_points", "forecast_points", "penalty_points", "drawdown_stops", "margin_shortfalls", "blow_ups", "inactive", "eligible"]];
   for (const x of standings ?? []) {
     const members = (s.funds[x.fundId]?.deskOrder ?? []).map((id) => s.players[id]?.name ?? id).join("; ");
-    rows.push([x.rank, x.name, x.role, x.tier, members, x.total.toFixed(1), x.roundPoints.toFixed(1), x.riskAdjustedPoints.toFixed(1), x.forecastPoints.toFixed(1), x.penaltyPoints, x.penalties.drawdownStops, x.penalties.marginShortfalls, x.penalties.blowUps, x.eligible]);
+    rows.push([x.rank, x.name, x.role, x.tier, members, x.total.toFixed(1), x.roundPoints.toFixed(1), x.riskAdjustedPoints.toFixed(1), x.forecastPoints.toFixed(1), x.penaltyPoints, x.penalties.drawdownStops, x.penalties.marginShortfalls, x.penalties.blowUps, x.inactive, x.eligible]);
   }
   return csv(rows);
 }

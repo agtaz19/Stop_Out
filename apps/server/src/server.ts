@@ -1,18 +1,18 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, sep } from "node:path";
 import {
-  type EpisodeFile,
-  type PlanContext,
   parseMarketCsv,
-  preflight,
   resolvePlan,
+  SESSION_LIMITS,
   type SessionPlan,
   validatePlan,
 } from "@stop-out/engine";
 import Fastify, { type FastifyInstance } from "fastify";
 import { Server as IOServer, type Socket } from "socket.io";
 import { type Clock, realClock } from "./clock.ts";
-import { type Change, type Result, Room } from "./room.ts";
+import { dataAccess } from "./data.ts";
+import { runPreflight } from "./preflightPool.ts";
+import { type Change, type Result, Room, sameHash, sha256 } from "./room.ts";
 import type { EventStore } from "./store.ts";
 import { auctionsCsv, resultsCsv } from "./exports.ts";
 import { computeStandings, facilitatorView, hostView, playerView, type Standing } from "./views.ts";
@@ -33,6 +33,14 @@ export interface ServerOptions {
   onRoomError?: (err: unknown, room: Room) => void;
   /** The built web client (apps/web/dist); served at / when present. */
   webDir?: string;
+  /**
+   * The organizer key. When set, creating a room and running a preflight need
+   * it (header x-stopout-admin), so a public server cannot be used by anyone
+   * who finds it. Unset, anyone who reaches the server may create rooms.
+   */
+  adminKey?: string;
+  /** Rooms the server holds open (not yet at the final screen) before it refuses new ones. */
+  maxOpenRooms?: number;
 }
 
 const MIME: Record<string, string> = {
@@ -59,6 +67,20 @@ interface Client {
 }
 
 const COMMANDS_PER_SECOND = 10;
+
+/** A view ready to send, and its text without the server time, to skip resending an unchanged view. */
+interface Wire {
+  key: string;
+  view: { room: { serverNow: number } };
+}
+
+function wire(view: { room: { serverNow: number } } | null, now: number): Wire | null {
+  if (!view) return null;
+  view.room.serverNow = 0;
+  const key = JSON.stringify(view);
+  view.room.serverNow = now;
+  return { key, view };
+}
 
 /** Every connected client of one room, and the batching of view pushes. */
 class Hub {
@@ -106,13 +128,17 @@ class Hub {
     const now = this.opts.clock.now();
     const wideDue = force || (this.wideDirty && now - this.lastWide >= this.opts.wideFlushMs);
     const standings = this.standingsNow();
+    // The monitor and console views are the same for every screen of a kind, so each is built once per push.
+    const shared: { host?: Wire | null; facilitator?: Wire | null } = {};
+    const wide = (role: "host" | "facilitator"): Wire | null =>
+      (shared[role] ??= wire(role === "host" ? hostView(this.room, standings, now) : facilitatorView(this.room, standings, now), now));
     for (const c of this.clients) {
       const a = c.audience;
       if (a.role === "player") {
         if (!force && !this.dirtyAll && !this.dirtyPlayers.has(a.playerId)) continue;
-        this.send(c, playerView(this.room, a.playerId, standings, now), now);
+        this.emit(c, wire(playerView(this.room, a.playerId, standings, now), now));
       } else if (wideDue) {
-        this.send(c, a.role === "host" ? hostView(this.room, standings, now) : facilitatorView(this.room, standings, now), now);
+        this.emit(c, wide(a.role));
       }
     }
     this.dirtyAll = false;
@@ -128,17 +154,14 @@ class Hub {
     const standings = this.standingsNow();
     const a = c.audience;
     c.last = "";
-    this.send(c, a.role === "player" ? playerView(this.room, a.playerId, standings, now) : a.role === "host" ? hostView(this.room, standings, now) : facilitatorView(this.room, standings, now), now);
+    this.emit(c, wire(a.role === "player" ? playerView(this.room, a.playerId, standings, now) : a.role === "host" ? hostView(this.room, standings, now) : facilitatorView(this.room, standings, now), now));
   }
 
-  private send(c: Client, view: { room: { serverNow: number } } | null, now: number): void {
-    if (!view) return;
-    view.room.serverNow = 0;
-    const body = JSON.stringify(view);
-    if (body === c.last) return;
-    c.last = body;
-    view.room.serverNow = now;
-    c.socket.emit("view", view);
+  /** Send a view unless the client already has the same one. */
+  private emit(c: Client, w: Wire | null): void {
+    if (!w || w.key === c.last) return;
+    c.last = w.key;
+    c.socket.emit("view", w.view);
   }
 
   dispose(): void {
@@ -147,38 +170,6 @@ class Hub {
   }
 }
 
-/** Episode files and the plan context from the repository's data directory. */
-function dataAccess(dataDir: string | undefined) {
-  const cache = new Map<string, EpisodeFile>();
-  const loadEpisode = (key: string): EpisodeFile => {
-    if (!dataDir) throw new Error("no data directory configured");
-    if (!/^[a-z0-9-]+$/.test(key)) throw new Error(`${key}: custom real-date windows are built in phase 8`);
-    let ep = cache.get(key);
-    if (!ep) {
-      ep = JSON.parse(readFileSync(join(dataDir, "episodes", `${key}.json`), "utf8")) as EpisodeFile;
-      cache.set(key, ep);
-    }
-    return ep;
-  };
-  const planContext = (): PlanContext => {
-    if (!dataDir) return { episodeIds: [], reservedWindows: [] };
-    let episodeIds: string[] = [];
-    try {
-      episodeIds = readdirSync(join(dataDir, "episodes")).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5));
-    } catch {
-      episodeIds = [];
-    }
-    let reservedWindows: PlanContext["reservedWindows"] = [];
-    try {
-      const defs = JSON.parse(readFileSync(join(dataDir, "episode_windows.json"), "utf8")) as { episodes: Array<{ id: string; kind: string; start: string; end: string }> };
-      reservedWindows = defs.episodes.filter((e) => e.kind === "practice").map(({ id, start, end }) => ({ id, start, end }));
-    } catch {
-      reservedWindows = [];
-    }
-    return { episodeIds, reservedWindows };
-  };
-  return { loadEpisode, planContext };
-}
 
 const isPlan = (x: unknown): x is SessionPlan =>
   typeof x === "object" && x !== null && typeof (x as SessionPlan).name === "string" && Array.isArray((x as SessionPlan).rounds) && typeof (x as SessionPlan).preset === "string";
@@ -218,16 +209,57 @@ export async function buildServer(opts: ServerOptions): Promise<StopOutServer> {
     return r;
   };
 
+  // Every response: no sniffing, no framing, no referrer, and the web client limited to this origin.
+  app.addHook("onSend", async (_req, res, payload) => {
+    res.header("x-content-type-options", "nosniff");
+    res.header("referrer-policy", "no-referrer");
+    res.header("x-frame-options", "DENY");
+    res.header(
+      "content-security-policy",
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    );
+    return payload;
+  });
+
+  const adminHash = opts.adminKey ? sha256(opts.adminKey) : null;
+  const organizer = (req: { headers: Record<string, unknown> }) => {
+    if (!adminHash) return true;
+    const k = req.headers["x-stopout-admin"];
+    return typeof k === "string" && k.length <= 256 && sameHash(sha256(k), adminHash);
+  };
+  const denied = (res: { code(n: number): unknown }) => {
+    res.code(401);
+    return { ok: false, error: "organizer key required", needsOrganizerKey: true };
+  };
+  const maxOpenRooms = opts.maxOpenRooms ?? 100;
+  // A preflight plays whole bot sessions, so only one runs at a time.
+  let preflightRunning = false;
+
   app.get("/healthz", async () => ({ ok: true, rooms: rooms.size }));
+
+  // Whether this server asks for the organizer key, so the plan editor can show its field.
+  app.get("/api/organizer", async () => ({ ok: true, keyRequired: adminHash !== null }));
 
   app.post("/api/plans/check", async (req, res) => {
     const body = req.body as { plan?: unknown; players?: unknown; preflight?: unknown };
     if (!isPlan(body?.plan)) return reply({ ok: false, error: "a plan needs a name, a preset, and rounds" }, res);
     const check = validatePlan(body.plan, data.planContext());
-    const players = typeof body.players === "number" ? body.players : 30;
-    const report =
-      body.preflight === true && check.errors.length === 0 ? preflight(body.plan, { players, sessions: 6, loadEpisode: data.loadEpisode }) : null;
-    return { ok: true, ...check, preflight: report };
+    const players = typeof body.players === "number" && Number.isFinite(body.players) ? Math.min(SESSION_LIMITS.maxPlayers, Math.max(SESSION_LIMITS.minPlayers, Math.round(body.players))) : 30;
+    if (body.preflight !== true || check.errors.length > 0) return { ok: true, ...check, preflight: null };
+    if (!organizer(req)) return denied(res);
+    if (preflightRunning) {
+      res.code(429);
+      return { ok: false, error: "a preflight is already running; try again in a minute" };
+    }
+    preflightRunning = true;
+    try {
+      return { ok: true, ...check, preflight: await runPreflight(body.plan, players, opts.dataDir) };
+    } catch (err) {
+      res.code(500);
+      return { ok: false, error: `preflight failed: ${err instanceof Error ? err.message : String(err)}` };
+    } finally {
+      preflightRunning = false;
+    }
   });
 
   // What a plan editor may reference: the curated episodes built so far and the reserved practice windows.
@@ -239,6 +271,11 @@ export async function buildServer(opts: ServerOptions): Promise<StopOutServer> {
   });
 
   app.post("/api/rooms", async (req, res) => {
+    if (!organizer(req)) return denied(res);
+    if ([...rooms.values()].filter((r) => r.state.phase !== "final").length >= maxOpenRooms) {
+      res.code(503);
+      return { ok: false, error: "this server has too many open rooms; finish or remove one first" };
+    }
     const body = req.body as { plan?: unknown; seed?: unknown; autoApprove?: unknown; timeScale?: unknown };
     if (!isPlan(body?.plan)) return reply({ ok: false, error: "a plan needs a name, a preset, and rounds" }, res);
     const check = validatePlan(body.plan, data.planContext());
@@ -303,7 +340,13 @@ export async function buildServer(opts: ServerOptions): Promise<StopOutServer> {
     const index = readFileSync(join(web, "index.html"));
     app.setNotFoundHandler((req, res) => {
       if (req.method !== "GET" || req.url.startsWith("/api/")) return res.code(404).send({ ok: false, error: "not found" });
-      const path = normalize(join(root, decodeURIComponent(req.url.split("?")[0]!)));
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(req.url.split("?")[0]!);
+      } catch {
+        return res.code(400).send({ ok: false, error: "bad path" });
+      }
+      const path = normalize(join(root, decoded));
       if (path.startsWith(root) && existsSync(path) && statSync(path).isFile()) {
         res.header("content-type", MIME[extname(path)] ?? "application/octet-stream");
         // Built assets carry a content hash in their names, so they never change.

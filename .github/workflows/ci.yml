@@ -31,7 +31,7 @@ jobs:
       - run: python -m unittest discover -s data/tests -v
 
   clients:
-    name: Clients (build and browser walkthrough)
+    name: Clients (build, browser walkthrough, accessibility scan)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,6 +50,21 @@ jobs:
           name: walkthrough-screens
           path: apps/web/walkthrough/
           if-no-files-found: ignore
+
+  load:
+    name: Load and fault test (200 bots, server crash)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The full 1,000-bot run takes several minutes and is run by hand before a release (docs/TESTING.md).
+      - run: node --disable-warning=ExperimentalWarning apps/server/scripts/loadtest.ts --players=200 --spectators=20 --rounds=3 --crash-round=2
 
   prep:
     name: Prep kit (single-file build and offline check)
