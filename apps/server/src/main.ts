@@ -8,11 +8,13 @@ import { EventStore } from "./store.ts";
  *   HOST          (default 0.0.0.0)
  *   STOPOUT_DB    SQLite file for the event log (default ./stopout.sqlite)
  *   STOPOUT_DATA  the repository's data directory (default ../../data)
+ *   STOPOUT_WEB   the built web client (default ../web/dist)
  */
 const store = new EventStore(process.env.STOPOUT_DB ?? "stopout.sqlite");
 const server = await buildServer({
   store,
   dataDir: resolve(process.env.STOPOUT_DATA ?? new URL("../../../data", import.meta.url).pathname),
+  webDir: resolve(process.env.STOPOUT_WEB ?? new URL("../../web/dist", import.meta.url).pathname),
   logger: true,
 });
 const port = Number(process.env.PORT ?? 8080);

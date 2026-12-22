@@ -28,6 +28,10 @@ export type RoomOnlyEvent = Base &
     | { type: "phase.paused"; remainingMs: number }
     | { type: "phase.resumed"; durationMs: number }
     | { type: "flag.reviewed"; index: number; outcome: "dismissed" | "upheld"; note: string }
+    | { type: "announcement.posted"; text: string }
+    | { type: "awards.confirmed" }
+    | { type: "device.requested"; playerId: string; deviceId: string }
+    | { type: "device.reviewed"; playerId: string; deviceId: string; approved: boolean }
   );
 
 export type RoomEvent = SessionEvent | RoomOnlyEvent;

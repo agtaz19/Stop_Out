@@ -275,3 +275,79 @@ describe("recovery", () => {
     expect(room.state.pausedRemainingMs).toBe(0);
   });
 });
+
+describe("phase 5 additions", () => {
+  it("asks the facilitator to approve a second phone once registration has closed", () => {
+    const { room, tokens } = setup({ players: 12 });
+    expect(room.authenticate(tokens.P1, "phone-a").ok).toBe(true);
+    expect(room.authenticate(tokens.P1, "phone-b").ok).toBe(true); // before the close any device may join
+    room.closeRegistration();
+    const r = room.authenticate(tokens.P1, "phone-c");
+    expect(r.ok).toBe(false);
+    expect(room.state.players.P1!.pendingDevices).toEqual(["phone-c"]);
+    expect(room.reviewDevice("P1", "phone-c", true).ok).toBe(true);
+    expect(room.authenticate(tokens.P1, "phone-c").ok).toBe(true);
+    expect(room.reviewDevice("P1", "phone-c", true).ok).toBe(false);
+  });
+
+  it("posts and clears a message on the shared monitor", () => {
+    const { room, clock } = setup({ players: 12 });
+    expect(room.announce("Two minutes to the leaderboard.").ok).toBe(true);
+    expect(hostView(room, null, clock.now()).announcement?.text).toBe("Two minutes to the leaderboard.");
+    expect(room.announce("x".repeat(201)).ok).toBe(false);
+    room.announce("");
+    expect(hostView(room, null, clock.now()).announcement).toBeNull();
+  });
+
+  it("records each round's curves, the room's positioning, P&L detail, and the auction's class shares", () => {
+    const { room, clock } = setup({ players: 12, rounds: 3 });
+    room.closeRegistration();
+    room.start();
+    let guard = 0;
+    while (room.state.round < 2 || room.state.phase !== "trading") {
+      clock.fireNext();
+      if (guard++ > 100) throw new Error("stuck");
+    }
+    const host = hostView(room, null, clock.now());
+    expect(host.auction).not.toBeNull();
+    const shares = Object.values(host.auction!.shares).reduce((a, b) => a + b, 0);
+    expect(shares).toBeCloseTo(1, 6);
+    const r1 = room.state.rounds[0]!;
+    expect(r1.endCurve["10y"] - r1.startCurve["10y"]).toBeCloseTo(r1.tenYearMoveBp * 1e-4, 6);
+    const d = r1.room.duration;
+    expect(d.longer + d.neutral + d.shorter).toBe(Object.values(room.state.engine.funds).filter((f) => f.visible).length);
+    const any = Object.values(r1.results).find((x) => x.detail)!;
+    expect(Object.keys(any.detail!.members).length).toBeGreaterThan(0);
+    const me = playerView(room, "P1", null, clock.now())!;
+    expect(me.lastResult?.me?.capitalBase).toBeGreaterThan(0);
+    expect(me.fund!.deskOrder.flatMap((x) => x.rounds).sort((a, b) => a - b)).toEqual([1, 2, 3]);
+  });
+
+  it("exports results and every auction bidder as CSV", async () => {
+    const { resultsCsv, auctionsCsv } = await import("../src/exports.ts");
+    const { computeStandings } = await import("../src/views.ts");
+    const { room, clock } = setup({ players: 12, rounds: 3 });
+    room.closeRegistration();
+    room.start();
+    let guard = 0;
+    while (room.state.phase !== "final" && guard++ < 100) clock.fireNext();
+    const results = resultsCsv(room, computeStandings(room));
+    expect(results.split("\n")[0]).toContain("rank,fund,role");
+    expect(results.trim().split("\n").length).toBe(1 + Object.values(room.state.engine.funds).filter((f) => f.visible).length);
+    const auctions = auctionsCsv(room);
+    expect(auctions).toContain("market agent");
+    expect(auctions.trim().split("\n").length).toBeGreaterThan(2);
+  });
+});
+
+describe("CSV cells", () => {
+  it("quotes separators and defuses formulas in typed names", async () => {
+    const { resultsCsv } = await import("../src/exports.ts");
+    const { room } = setup({ players: 12 });
+    room.state.funds.F1 = { entryId: "solo:P1", name: '=HYPERLINK("x"), Inc', deskOrder: ["P1"], house: null };
+    const row = resultsCsv(room, [
+      { fundId: "F1", name: '=HYPERLINK("x"), Inc', role: "macro", tier: "mid", rank: 1, percentile: 1, total: 1, roundPoints: 1, riskAdjustedPoints: 0, forecastPoints: 0, penaltyPoints: 0, eligible: true, penalties: { drawdownStops: 0, marginShortfalls: 0, marginShortfallPoints: 0, blowUps: 0 }, solo: true, relaunched: false },
+    ]).split("\n")[1]!;
+    expect(row).toContain(`"'=HYPERLINK(""x""), Inc"`);
+  });
+});

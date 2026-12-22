@@ -7,9 +7,9 @@ Ten weeks to a pilot is an estimate for one or two part-time developers. Each ph
 | 0 | Repository setup | Done | First CI run passes |
 | 1 | Data pipeline | Built | Every episode file passes the schema check |
 | 2 | Engine core | Done (merged) | The spec's worked examples pass as unit tests |
-| 3 | Calibration | Not started | No passive strategy in the top quartile; bid-to-cover 2.3 to 2.6; under 1 false flag per session |
-| 4 | Server | Not started | A full simulated session runs headless |
-| 5 | Clients | Not started | Each screen matches its mockup |
+| 3 | Calibration | Done (merged; reruns on real windows in phase 8) | No passive strategy in the top quartile; bid-to-cover 2.3 to 2.6; under 1 false flag per session |
+| 4 | Server | Done (merged) | A full simulated session runs headless |
+| 5 | Clients | Done (branch `p5/clients`) | Each screen matches its mockup |
 | 6 | Prep kit and content templates | Not started | The glossary and worked examples are reviewed by a second person |
 | 7 | Testing | Not started | No dropped locks with 1,000 bots plus spectators |
 | 8 | Data gathering (last) | Not started | All 9 game and 5 practice windows build with full coverage; every episode pack is reviewed by a second person; calibration checks rerun on real windows |
@@ -85,8 +85,12 @@ v1 simplifications to revisit in calibration: the tail impact persists for the w
 
 ## Phase 5: clients
 
-- [ ] Facilitator plan editor: preset picker, parameter fields with bounds, per-round market builder with a live chart of fictional paths, and the plan check
-- [ ] Host view for large sessions: top 20 plus the return distribution
+- [x] Player phone: join (solo or team), lobby, fund card, briefing, private forecast, huddle with capital moves, auction bids and award split, trading with live limit and margin checks, fund forecast, results, and final
+- [x] Shared monitor: join screen with QR code, briefing, auction open and results, status, debrief with the curve and room positioning, leaderboard (top 10 plus the distribution), and final; the spectator link shows the same screens read-only
+- [x] Facilitator console: start, pause, extend, skip; registration with role and tier overrides; submissions; announcements; flag review with sanctions; new-device approval; awards confirmation and CSV exports
+- [x] Facilitator plan editor: preset picker, parameter fields with bounds, per-round market builder (fictional, curated, custom dates, CSV upload) with a live chart and realism warnings, the plan check and preflight, and room creation
+- [x] Exit: each screen matches its mockup (checked against screenshots from a full browser session; `pnpm --filter @stop-out/web walkthrough`)
+- [ ] Phase 7: accessibility pass (screen reader labels are in; contrast and focus order still need a review) and phone testing on iOS Safari and Android Chrome
 
 ## Phase 6: prep kit and content templates
 

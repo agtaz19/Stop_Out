@@ -54,6 +54,11 @@ import {
   windowStart,
   AUCTION_CLUSTER_MAX_BIDDERS,
   type PenaltyCounts,
+  type Curve,
+  modifiedDuration,
+  type RoundDetail,
+  TENORS,
+  applyTailImpact,
 } from "@stop-out/engine";
 import type { Clock } from "./clock.ts";
 import { isEngineEvent, type NewRoomEvent, type Phase, type RoomEvent } from "./events.ts";
@@ -73,6 +78,10 @@ const MIN_SCALED_PHASE_MS = 300;
 export type Result<T extends object = object> = ({ ok: true } & T) | { ok: false; error: string };
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
 
+/** Returned to a phone that is not yet approved as a player's new device; the client waits and retries. */
+export const DEVICE_PENDING = "this device is waiting for the facilitator's approval";
+export const MAX_ANNOUNCEMENT = 200;
+
 export interface Player {
   playerId: string;
   name: string;
@@ -80,6 +89,8 @@ export interface Player {
   teamId: string | null;
   status: "pending" | "approved" | "rejected";
   devices: string[];
+  /** Devices waiting for the facilitator's approval (a new phone after registration closed). */
+  pendingDevices: string[];
   fundId: string | null;
 }
 
@@ -107,6 +118,7 @@ export interface FundRoundResult {
   forecastIntervalScore: number | null;
   /** Fund drawdown from its peak after the round (tie-break input). */
   drawdown: number;
+  detail: RoundDetail | null;
 }
 
 /** What a resolved round leaves for the views: the market's path and each fund's result. */
@@ -123,7 +135,23 @@ export interface RoundRecord {
   /** Mean weights of visible funds by role, at the lock. */
   positioning: Partial<Record<Role, { funds: number; mean: SleeveWeights }>>;
   auction: { offering: number; whenIssued: number; stopOut: number; bidToCover: number; tailBp: number; bidders: number; awards: Record<string, number> } | null;
+  /** The blinded curve where the window opened and where it ended (auction tail included). */
+  startCurve: Curve;
+  endCurve: Curve;
+  vixStart: number;
+  /** How the room's visible funds sat against their benchmarks at the lock. */
+  room: { duration: { longer: number; neutral: number; shorter: number }; equity: { over: number; neutral: number; under: number } };
 }
+
+/** Duration in years of a weight vector's bonds (steepener excluded). */
+function durationOf(w: SleeveWeights, curve: Curve): number {
+  const md = (k: "2y" | "10y" | "30y") => modifiedDuration(curve[k], TENORS[k], curve[k]);
+  return w.w2 * md("2y") + w.w10 * md("10y") + w.w30 * md("30y");
+}
+
+/** Duration differences under a quarter year, and equity within 5 points, count as neutral. */
+const DURATION_NEUTRAL_YEARS = 0.25;
+const EQUITY_NEUTRAL = 0.05;
 
 export interface RoomState {
   roomId: string;
@@ -150,6 +178,11 @@ export interface RoomState {
   submittedAt: Record<string, number>;
   tradingOpenedAt: number;
   flagReviews: Record<number, { outcome: "dismissed" | "upheld"; note: string }>;
+  /** The facilitator's message on the shared monitor. */
+  announcement: { text: string; at: number } | null;
+  /** When the facilitator confirmed the final awards (only once the session is over and no flag is open). */
+  awardsConfirmedAt: number | null;
+  lastLockAt: number | null;
   engine: SessionState;
   rounds: RoundRecord[];
   monitor: {
@@ -163,6 +196,11 @@ export interface RoomState {
       bidToCover: number;
       tailBp: number;
       bids: Array<{ fundId: string; yield: number; size: number }>;
+      allottedAtHigh: number;
+      accepted: number;
+      shares: Record<string, number>;
+      /** Every bidder's award, agents included (bidder ids "fund:F1" for funds). */
+      awards: Record<string, number>;
     }>;
   };
   seq: number;
@@ -206,6 +244,9 @@ const emptyState = (roomId: string): RoomState => ({
   submittedAt: {},
   tradingOpenedAt: 0,
   flagReviews: {},
+  announcement: null,
+  awardsConfirmedAt: null,
+  lastLockAt: null,
   engine: emptySession(),
   rounds: [],
   monitor: { vectorsByRound: [], submissionsByRound: [], auctions: [] },
@@ -395,7 +436,7 @@ export class Room {
         s.teamByCode[e.joinCode] = e.teamId;
         break;
       case "player.joined":
-        s.players[e.playerId] = { playerId: e.playerId, name: e.name, tokenHash: e.tokenHash, teamId: e.teamId, status: "pending", devices: [], fundId: null };
+        s.players[e.playerId] = { playerId: e.playerId, name: e.name, tokenHash: e.tokenHash, teamId: e.teamId, status: "pending", devices: [], pendingDevices: [], fundId: null };
         s.tokenIndex[e.tokenHash] = e.playerId;
         if (e.teamId) s.teams[e.teamId]?.memberIds.push(e.playerId);
         break;
@@ -438,6 +479,24 @@ export class Room {
       case "flag.reviewed":
         s.flagReviews[e.index] = { outcome: e.outcome, note: e.note };
         break;
+      case "awards.confirmed":
+        s.awardsConfirmedAt = e.at;
+        break;
+      case "announcement.posted":
+        s.announcement = e.text ? { text: e.text, at: e.at } : null;
+        break;
+      case "device.requested": {
+        const p = s.players[e.playerId];
+        if (p && !p.pendingDevices.includes(e.deviceId) && !p.devices.includes(e.deviceId)) p.pendingDevices.push(e.deviceId);
+        break;
+      }
+      case "device.reviewed": {
+        const p = s.players[e.playerId];
+        if (!p) break;
+        p.pendingDevices = p.pendingDevices.filter((d) => d !== e.deviceId);
+        if (e.approved && !p.devices.includes(e.deviceId)) p.devices.push(e.deviceId);
+        break;
+      }
     }
   }
 
@@ -461,9 +520,16 @@ export class Room {
         bidToCover: e.result.bidToCover,
         tailBp: e.result.tailBp,
         bids,
+        allottedAtHigh: e.result.allottedAtHigh,
+        accepted: e.result.accepted,
+        shares: { ...e.result.shares },
+        awards: { ...e.result.awards },
       });
     }
-    if (e.type === "round.locked" && open && open.round === e.round) this.recordMonitorInputs();
+    if (e.type === "round.locked" && open && open.round === e.round) {
+      this.recordMonitorInputs();
+      s.lastLockAt = e.at;
+    }
     if (e.type === "round.resolved" && open) this.recordRound(e);
   }
 
@@ -513,19 +579,28 @@ export class Room {
         capitalEnd: Object.values(r.sleeves).reduce((x, y) => x + y.capital, 0),
         forecastIntervalScore: r.forecastIntervalScore,
         drawdown: r.next.peak > 0 ? 1 - r.next.index / r.next.peak : 0,
+        detail: r.detail ?? null,
       };
     }
+    const curve0 = windowStart(win).curve;
+    const roomPos: RoundRecord["room"] = { duration: { longer: 0, neutral: 0, shorter: 0 }, equity: { over: 0, neutral: 0, under: 0 } };
     const positioning: RoundRecord["positioning"] = {};
     for (const [fundId, rec] of Object.entries(s.engine.funds)) {
       if (!rec.visible) continue;
       const held = Object.values(rec.sleeves).map((x) => ({ capital: x.capital, weights: open.allocations[fundId]?.[x.memberId] ?? x.weights }));
       const w = weightedHoldings(held);
+      const bench = benchmarkWeights(rec.fund.role);
+      const dd = durationOf(w, curve0) - durationOf(bench, curve0);
+      roomPos.duration[dd > DURATION_NEUTRAL_YEARS ? "longer" : dd < -DURATION_NEUTRAL_YEARS ? "shorter" : "neutral"] += 1;
+      const de = w.equityFutures - bench.equityFutures;
+      roomPos.equity[de > EQUITY_NEUTRAL ? "over" : de < -EQUITY_NEUTRAL ? "under" : "neutral"] += 1;
       const p = (positioning[rec.fund.role] ??= { funds: 0, mean: { ...NO_POSITIONS } });
       for (const k of WEIGHT_KEYS) p.mean[k] = (p.mean[k] * p.funds + w[k]) / (p.funds + 1);
       p.funds += 1;
     }
     const cleared = open.auction?.cleared;
     const auctionLog = s.monitor.auctions.find((a) => a.round === open.round);
+    const played = applyTailImpact(win, tail);
     s.rounds.push({
       round: open.round,
       episodeId: open.episodeId,
@@ -547,6 +622,10 @@ export class Room {
               awards: cleared.awards,
             }
           : null,
+      startCurve: { ...windowStart(win).curve },
+      endCurve: { ...windowEnd(played).curve },
+      vixStart: windowStart(win).vix,
+      room: roomPos,
     });
   }
 
@@ -882,7 +961,14 @@ export class Room {
     if (player.status === "rejected") return fail("this entry was not approved");
     const device = cleanName(deviceId, 64);
     if (!device) return fail("missing device id");
-    if (!player.devices.includes(device)) this.commit([{ type: "device.seen", playerId, deviceId: device }]);
+    if (!player.devices.includes(device)) {
+      // Before registration closes any device may join; after it, a second phone needs the facilitator.
+      if (this.state.registrationClosed && player.devices.length > 0) {
+        if (!player.pendingDevices.includes(device)) this.commit([{ type: "device.requested", playerId, deviceId: device }]);
+        return fail(DEVICE_PENDING);
+      }
+      this.commit([{ type: "device.seen", playerId, deviceId: device }]);
+    }
     return { ok: true, playerId };
   }
 
@@ -893,6 +979,34 @@ export class Room {
   }
 
   // --- Facilitator commands ----------------------------------------------------------------
+
+  /** Post (or clear, with an empty text) a message on the shared monitor. */
+  announce(text: unknown): Result {
+    if (typeof text !== "string") return fail("text must be a string");
+    const t = text.replace(/\s+/g, " ").trim();
+    if (t.length > MAX_ANNOUNCEMENT) return fail(`a message has at most ${MAX_ANNOUNCEMENT} characters`);
+    this.commit([{ type: "announcement.posted", text: t }]);
+    return { ok: true };
+  }
+
+  /** Confirm the final standings for awards; held while any surveillance flag is unreviewed. */
+  confirmAwards(): Result {
+    const s = this.state;
+    if (s.phase !== "final") return fail("awards are confirmed after the last round");
+    const open = s.engine.flags.filter((_, i) => !s.flagReviews[i]).length;
+    if (open > 0) return fail(`review the ${open} open ${open === 1 ? "flag" : "flags"} first`);
+    if (s.awardsConfirmedAt !== null) return fail("awards are already confirmed");
+    this.commit([{ type: "awards.confirmed" }]);
+    return { ok: true };
+  }
+
+  reviewDevice(playerId: unknown, deviceId: unknown, approved: unknown): Result {
+    const p = typeof playerId === "string" ? this.state.players[playerId] : undefined;
+    if (!p || typeof deviceId !== "string" || !p.pendingDevices.includes(deviceId)) return fail("no such device request");
+    if (typeof approved !== "boolean") return fail("approved must be true or false");
+    this.commit([{ type: "device.reviewed", playerId: p.playerId, deviceId, approved }]);
+    return { ok: true };
+  }
 
   setStatus(ids: unknown, status: "approved" | "rejected"): Result<{ count: number }> {
     if (this.state.registrationClosed) return fail("registration is closed");
@@ -1145,12 +1259,22 @@ export class Room {
 
   // --- Read helpers for the views ---------------------------------------------------------------
 
+  /** Rounds after which the leaderboard is shown (it is always shown at the end). */
+  leaderboardRounds(): number[] {
+    const p = this.plan().params.leaderboardAfterRounds;
+    return p === "auto" ? autoLeaderboardRounds(this.state.engine.rounds) : [...p];
+  }
+
   leaderboardVisible(): boolean {
     const s = this.state;
     if (s.phase === "final") return true;
-    const plan = this.plan();
-    const rounds = plan.params.leaderboardAfterRounds === "auto" ? autoLeaderboardRounds(s.engine.rounds) : plan.params.leaderboardAfterRounds;
-    return s.phase === "debrief" && rounds.includes(s.round);
+    return s.phase === "debrief" && this.leaderboardRounds().includes(s.round);
+  }
+
+  /** Phase lengths in seconds as this room runs them (time scale applied). */
+  phaseSeconds(): Record<string, number> {
+    const t = this.plan().params.timersSeconds as Record<string, number>;
+    return Object.fromEntries(Object.entries(t).map(([k, v]) => [k, Math.round(v * this.state.timeScale * 10) / 10]));
   }
 
   endTenYear(): number | null {

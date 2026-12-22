@@ -16,3 +16,6 @@ data/episodes/*.json
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+
+# Browser walkthrough screenshots
+apps/web/walkthrough/

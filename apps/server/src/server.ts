@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { extname, join, normalize, sep } from "node:path";
 import {
   type EpisodeFile,
   type PlanContext,
@@ -14,6 +14,7 @@ import { Server as IOServer, type Socket } from "socket.io";
 import { type Clock, realClock } from "./clock.ts";
 import { type Change, type Result, Room } from "./room.ts";
 import type { EventStore } from "./store.ts";
+import { auctionsCsv, resultsCsv } from "./exports.ts";
 import { computeStandings, facilitatorView, hostView, playerView, type Standing } from "./views.ts";
 
 export interface ServerOptions {
@@ -30,7 +31,21 @@ export interface ServerOptions {
   logger?: boolean;
   /** Called when a room's phase change fails (the room pauses and shows the fault to the facilitator). */
   onRoomError?: (err: unknown, room: Room) => void;
+  /** The built web client (apps/web/dist); served at / when present. */
+  webDir?: string;
 }
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".json": "application/json",
+  ".ico": "image/x-icon",
+};
 
 type Audience = { role: "player"; playerId: string } | { role: "host" } | { role: "facilitator" };
 
@@ -215,6 +230,9 @@ export async function buildServer(opts: ServerOptions): Promise<StopOutServer> {
     return { ok: true, ...check, preflight: report };
   });
 
+  // What a plan editor may reference: the curated episodes built so far and the reserved practice windows.
+  app.get("/api/plans/context", async () => ({ ok: true, ...data.planContext() }));
+
   app.post("/api/plans/csv", async (req) => {
     const text = typeof req.body === "string" ? req.body : String((req.body as { csv?: unknown })?.csv ?? "");
     return { ok: true, ...parseMarketCsv(text) };
@@ -266,6 +284,37 @@ export async function buildServer(opts: ServerOptions): Promise<StopOutServer> {
     if (!room) return reply({ ok: false, error: "facilitator key required" }, res);
     return { ok: true, mismatches: room.replayCheck() };
   });
+
+  app.get("/api/rooms/:code/export/:file", async (req, res) => {
+    const room = facilitatorOnly(req);
+    if (!room) return reply({ ok: false, error: "facilitator key required" }, res);
+    const file = (req.params as { file: string }).file;
+    const csv = file === "results.csv" ? resultsCsv(room, computeStandings(room)) : file === "auctions.csv" ? auctionsCsv(room) : null;
+    if (csv === null) return reply({ ok: false, error: "unknown export" }, res);
+    res.header("content-type", "text/csv; charset=utf-8");
+    res.header("content-disposition", `attachment; filename="${room.state.roomCode}-${file}"`);
+    return csv;
+  });
+
+  // The web client: files from its build, and index.html for every other page path.
+  const web = opts.webDir && existsSync(join(opts.webDir, "index.html")) ? opts.webDir : null;
+  if (web) {
+    const root = normalize(web + sep);
+    const index = readFileSync(join(web, "index.html"));
+    app.setNotFoundHandler((req, res) => {
+      if (req.method !== "GET" || req.url.startsWith("/api/")) return res.code(404).send({ ok: false, error: "not found" });
+      const path = normalize(join(root, decodeURIComponent(req.url.split("?")[0]!)));
+      if (path.startsWith(root) && existsSync(path) && statSync(path).isFile()) {
+        res.header("content-type", MIME[extname(path)] ?? "application/octet-stream");
+        // Built assets carry a content hash in their names, so they never change.
+        if (path.includes(`${sep}assets${sep}`)) res.header("cache-control", "public, max-age=31536000, immutable");
+        return res.send(readFileSync(path));
+      }
+      res.header("content-type", MIME[".html"]!);
+      res.header("cache-control", "no-cache");
+      return res.send(index);
+    });
+  }
 
   await app.ready();
   const io = new IOServer(app.server, {
@@ -385,6 +434,12 @@ function dispatch(room: Room, a: Audience, m: Record<string, unknown>): Result<o
         return room.sanction(m);
       case "reviewFlag":
         return room.reviewFlag(m);
+      case "confirmAwards":
+        return room.confirmAwards();
+      case "announce":
+        return room.announce(m.text);
+      case "reviewDevice":
+        return room.reviewDevice(m.playerId, m.deviceId, m.approved);
     }
     return { ok: false, error: `unknown command ${String(m.type)}` };
   }

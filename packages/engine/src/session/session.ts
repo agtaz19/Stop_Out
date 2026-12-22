@@ -79,6 +79,30 @@ export type SessionEvent = Base &
 type DistributiveOmit<T, K extends keyof never> = T extends unknown ? Omit<T, K> : never;
 export type NewEvent = DistributiveOmit<SessionEvent, "seq" | "at">;
 
+/** One member's round, for the results screen: P&L by instrument as a share of the sleeve's capital. */
+export interface MemberRoundDetail {
+  /** Capital the components are measured against (after any auction award landed). */
+  capitalBase: number;
+  return: number;
+  capitalEnd: number;
+  applied: SleeveWeights;
+  components: { w2: number; w10: number; w30: number; equityFutures: number; steepener: number; cash: number; repo: number; tradingCost: number };
+  tradingCostUsd: number;
+  forcedSaleCostUsd: number;
+  awardGainUsd: number;
+  /** Face value of auction bonds assigned to this member. */
+  award: number;
+  drawdownStop: boolean;
+}
+
+/** The parts of a fund's round that the screens explain; not used by scoring or replay. */
+export interface RoundDetail {
+  benchmarkReturn: number;
+  margin: { variationMargin: number; buffer: number; met: boolean; shortfall: number; penaltyPoints: number };
+  members: Record<string, MemberRoundDetail>;
+  bank: { htmIncome: number; unrealized: number; runProbability: number; run: boolean } | null;
+}
+
 /** What the log keeps for each fund after a round: the score inputs and the next state. */
 export interface ResolvedFund {
   fundReturn: number;
@@ -90,6 +114,8 @@ export interface ResolvedFund {
   next: FundState;
   sleeves: Record<string, SleeveState>;
   book: HtmLot[];
+  /** Absent in logs written before the clients existed. */
+  detail?: RoundDetail;
 }
 
 /** Append-only event log. Persistence (SQLite) belongs to the server; this keeps order and numbering. */
@@ -389,6 +415,7 @@ export function resolveLockedRound(state: SessionState, window: MarketWindow): E
     });
     let r: FundRoundResult;
     let book: HtmLot[] = rec.book;
+    let bankDetail: RoundDetail["bank"] = null;
     if (rec.fund.role === "bank") {
       const bank = resolveBankRound({
         fund: rec.fund,
@@ -405,6 +432,7 @@ export function resolveLockedRound(state: SessionState, window: MarketWindow): E
       });
       r = bank;
       book = bank.bank.book;
+      bankDetail = { htmIncome: bank.bank.htmIncome, unrealized: bank.bank.unrealized, runProbability: bank.bank.runProbability, run: bank.bank.run !== null };
     } else {
       r = resolveFundRound({ fund: rec.fund, members, window: win, ...params });
     }
@@ -423,6 +451,29 @@ export function resolveLockedRound(state: SessionState, window: MarketWindow): E
       next: r.next,
       sleeves: Object.fromEntries(r.members.map((m) => [m.memberId, m.next])),
       book,
+      detail: {
+        benchmarkReturn: r.benchmarkReturn,
+        margin: { variationMargin: r.margin.variationMargin, buffer: r.margin.buffer, met: r.margin.met, shortfall: r.margin.shortfall, penaltyPoints: r.margin.penaltyPoints },
+        members: Object.fromEntries(
+          r.members.map((m) => {
+            const c = m.components;
+            const detail: MemberRoundDetail = {
+              capitalBase: m.return > -1 ? m.capitalEnd / (1 + m.return) : (rec.sleeves[m.memberId]?.capital ?? 0),
+              return: m.return,
+              capitalEnd: m.capitalEnd,
+              applied: { ...m.appliedWeights },
+              components: { w2: c.bonds["2y"], w10: c.bonds["10y"], w30: c.bonds["30y"], equityFutures: c.equityFutures, steepener: c.steepener, cash: c.cash, repo: c.repo, tradingCost: c.tradingCost },
+              tradingCostUsd: m.tradingCostUsd,
+              forcedSaleCostUsd: m.forcedSaleCostUsd,
+              awardGainUsd: m.awardGainUsd,
+              award: split[m.memberId] ?? 0,
+              drawdownStop: m.drawdownStop,
+            };
+            return [m.memberId, detail];
+          }),
+        ),
+        bank: bankDetail,
+      },
     };
   }
   return { type: "round.resolved", round: open.round, results };

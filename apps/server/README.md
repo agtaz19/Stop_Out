@@ -14,6 +14,7 @@ pnpm --filter @stop-out/server start
 | `HOST` | `0.0.0.0` | Bind address |
 | `STOPOUT_DB` | `stopout.sqlite` | SQLite event log; rooms are rebuilt from it at start |
 | `STOPOUT_DATA` | the repository's `data/` | Built episode files for curated and custom real rounds |
+| `STOPOUT_WEB` | `../web/dist` | Built clients; any GET outside `/api/` that is not a file gets `index.html`. Unset or missing, the server runs API-only |
 
 A full session played by bots over real sockets, for a quick check after a change:
 
@@ -46,10 +47,13 @@ It prints the final standings, flags, bot input errors, and the number of replay
 | `POST /api/rooms/:code/join` | `{ name, deviceId, team?: { create } \| { code }, cid }`. Returns the player id, a player token, and the team's join code |
 | `GET /api/rooms/:code/log` | The full event log (header `x-stopout-key`: facilitator key) |
 | `GET /api/rooms/:code/replay` | Replay check (same header) |
+| `GET /api/rooms/:code/export/results.csv` | Standings with score parts and penalties (same header) |
+| `GET /api/rooms/:code/export/auctions.csv` | Every auction's clearing and each player fund's bids and awards (same header). Cells that start with `=`, `+`, `-`, or `@` are prefixed so spreadsheets treat them as text |
+| `GET /api/plans/context` | Presets, parameter bounds, curated episodes, and regimes for the plan editor |
 
 ### Socket
 
-Connect with Socket.IO and `auth: { room, role, token | key, deviceId }`. Role is `player` (with the token from join), `host` or `spectator` (host key), or `facilitator` (facilitator key).
+Connect with Socket.IO and `auth: { room, role, token | key, deviceId }`. A player's token on a device the account has not used is held until the facilitator approves that device; the connection is refused with a waiting message and the phone retries. Role is `player` (with the token from join), `host` or `spectator` (host key), or `facilitator` (facilitator key).
 
 The server pushes `view` events: a full view for that screen, sent whenever it changes (players at most every 50 ms, host and facilitator at most every 250 ms). A reconnecting client needs nothing else; the next view is the whole state it needs.
 
@@ -73,6 +77,9 @@ Clients send `cmd` with an acknowledgment callback: `{ type, cid, ...payload }` 
 | `extend` | `seconds` |
 | `sanction` | `kind` (`warning`, `forfeit`, or `disqualify`), `fundIds`, `rounds` (required for a forfeit), `note` |
 | `reviewFlag` | `index`, `outcome: "dismissed" \| "upheld"`, `note` |
+| `reviewDevice` | `playerId`, `deviceId`, `approved` |
+| `announce` | `text` (at most 200 characters; empty clears it). Shown on the monitor and phones |
+| `confirmAwards` | none. Final phase only, once, with every flag reviewed |
 
 ## Not in v1
 

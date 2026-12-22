@@ -1,5 +1,13 @@
 import {
+  type Role,
+  type Tier,
+  activeDrawdownLimit,
+  AUCTION_RULES,
   benchmarkWeights,
+  classForTier,
+  proRataAssignment,
+  roundAuctionRules,
+  roundCosts,
   createRng,
   type EntrantScore,
   leaderboard,
@@ -23,8 +31,8 @@ import type { Room, RoundRecord } from "./room.ts";
 export interface Standing {
   fundId: string;
   name: string;
-  role: string;
-  tier: string;
+  role: Role;
+  tier: Tier;
   rank: number;
   percentile: number;
   total: number;
@@ -33,6 +41,10 @@ export interface Standing {
   forecastPoints: number;
   penaltyPoints: number;
   eligible: boolean;
+  /** Penalties across the session, for the leaderboard's penalty column. */
+  penalties: { drawdownStops: number; marginShortfalls: number; marginShortfallPoints: number; blowUps: number };
+  solo: boolean;
+  relaunched: boolean;
 }
 
 /** Ranked visible funds after the resolved rounds, with the award tie-breaks; null before round 1 resolves. */
@@ -50,6 +62,15 @@ export function computeStandings(room: Room): Standing[] | null {
   const n = ordered.length;
   return ordered.map((x, i) => {
     const f = s.engine.funds[x.id]!.fund;
+    const pen = { drawdownStops: 0, marginShortfalls: 0, marginShortfallPoints: 0, blowUps: 0 };
+    for (const r of s.rounds) {
+      const p = r.results[x.id]?.penalties;
+      if (!p) continue;
+      pen.drawdownStops += p.drawdownStops;
+      pen.marginShortfalls += p.marginShortfalls;
+      pen.marginShortfallPoints += p.marginShortfallPoints;
+      pen.blowUps += p.blowUps;
+    }
     return {
       fundId: x.id,
       name: s.funds[x.id]?.name ?? x.id,
@@ -63,6 +84,9 @@ export function computeStandings(room: Room): Standing[] | null {
       forecastPoints: x.forecastPoints,
       penaltyPoints: x.penaltyPoints,
       eligible: eligible.get(x.id) ?? false,
+      penalties: pen,
+      solo: s.funds[x.id]?.entryId?.startsWith("solo:") ?? false,
+      relaunched: pen.blowUps > 0,
     };
   });
 }
@@ -82,6 +106,9 @@ function roomHeader(room: Room, now: number) {
     serverNow: now,
     registrationOpen: !s.registrationClosed,
     seq: s.seq,
+    phaseSeconds: room.phaseSeconds(),
+    leaderboardRounds: room.leaderboardRounds(),
+    auctionRounds: room.plan().rounds.flatMap((r, i) => (r.auction ? [i + 1] : [])),
   };
 }
 
@@ -102,18 +129,44 @@ function marketView(room: Room) {
     tradingDays: w.days.length,
     briefing: rp?.briefing ?? null,
     finalRound: open.finalRound,
+    /** This round's cost parameters, so phones estimate trading costs exactly as the engine charges them. */
+    costs: (({ halfSpreadBp, liquidityUsd, etaBp, repoSpreadBp, repoHaircut }) => ({ halfSpreadBp, liquidityUsd, etaBp, repoSpreadBp, repoHaircut }))(roundCosts(room.plan(), open.round)),
     auction: open.auction
       ? {
           offering: open.auction.offering,
           whenIssued: whenIssuedFor(w),
           // Large funds share the dealer obligation with the house dealers, so they need the count.
           largeFunds: Object.values(s.engine.funds).filter((f) => f.visible && f.fund.tier === "large").length,
+          /** This round's rules, so phones check bids with the same function the server uses. */
+          rules: roundAuctionRules(room.plan(), open.round),
         }
       : null,
   };
 }
 
-function roundSummary(r: RoundRecord | undefined, reveal: boolean) {
+/** The open round's auction result, once cleared (TreasuryDirect layout on the monitor). */
+function auctionResult(room: Room) {
+  const s = room.state;
+  const open = s.engine.open;
+  if (!open || open.round !== s.round || !open.auction?.cleared || !AFTER_CLEARING.has(s.phase)) return null;
+  const a = s.monitor.auctions.find((x) => x.round === open.round);
+  if (!a) return null;
+  return {
+    round: a.round,
+    offering: a.offering,
+    whenIssued: a.whenIssued,
+    stopOut: a.stopOut,
+    tailBp: a.tailBp,
+    bidToCover: a.bidToCover,
+    allottedAtHigh: a.allottedAtHigh,
+    accepted: a.accepted,
+    tendered: a.bidToCover * a.accepted,
+    shares: a.shares,
+    tailImpactBp: open.auction.cleared.tailImpactBp,
+  };
+}
+
+function roundSummary(r: RoundRecord | undefined, reveal: boolean, debrief: string | null = null) {
   if (!r) return null;
   return {
     round: r.round,
@@ -122,6 +175,19 @@ function roundSummary(r: RoundRecord | undefined, reveal: boolean) {
     peakVix: r.peakVix,
     positioning: r.positioning,
     auction: r.auction ? { offering: r.auction.offering, whenIssued: r.auction.whenIssued, stopOut: r.auction.stopOut, bidToCover: r.auction.bidToCover, tailBp: r.auction.tailBp, bidders: r.auction.bidders } : null,
+    startCurve: r.startCurve,
+    endCurve: r.endCurve,
+    vixStart: r.vixStart,
+    room: r.room,
+    debrief,
+    margin: Object.values(r.results).reduce(
+      (acc, x) => {
+        const m = x.detail?.margin;
+        if (m && m.variationMargin > 0) acc[m.met ? "met" : "shortfalls"] += 1;
+        return acc;
+      },
+      { met: 0, shortfalls: 0 },
+    ),
     penalties: Object.values(r.results).reduce(
       (acc, x) => ({
         drawdownStops: acc.drawdownStops + x.penalties.drawdownStops,
@@ -168,6 +234,8 @@ export function playerView(room: Room, playerId: string, standings: Standing[] |
     capital: x.capital,
     weights: x.weights,
     halfCapital: x.halfCapital,
+    activeIndex: x.activeIndex,
+    activePeak: x.activePeak,
     draft: thisRound ? (open.allocations[fundId]?.[x.memberId] ?? null) : null,
     connected: room.isConnected(x.memberId),
   }));
@@ -184,6 +252,19 @@ export function playerView(room: Room, playerId: string, standings: Standing[] |
   const lastMine = last?.results[fundId];
   const mine = standings?.find((x) => x.fundId === fundId);
   const showStanding = room.leaderboardVisible() && mine;
+  const plan = room.plan();
+  const order = s.funds[fundId]?.deskOrder ?? [];
+  const deskOrder = order.map((id, i) => ({
+    playerId: id,
+    name: s.players[id]?.name ?? id,
+    rounds: Array.from({ length: s.engine.rounds }, (_, r) => r + 1).filter((r) => (r - 1) % order.length === i),
+  }));
+  const myAssignment = (() => {
+    if (!thisRound || !cleared || award <= 0) return 0;
+    const split = open.auction?.assignments[fundId] ?? proRataAssignment(award, Object.values(rec.sleeves));
+    return split[playerId] ?? 0;
+  })();
+  const lastDetail = lastMine?.detail ?? null;
 
   return {
     ...base,
@@ -201,13 +282,19 @@ export function playerView(room: Room, playerId: string, standings: Standing[] |
       mandate: { tau: mandate.tau, benchmark: benchmarkWeights(rec.fund.role) },
       movedThisRound: thisRound ? (open.moved[fundId] ?? 0) : 0,
       bankTag: thisRound && rec.fund.role === "bank" ? (open.tags[fundId] ?? "afs") : null,
+      deskOrder,
+      repoSpreadBp: roundCosts(plan, Math.max(1, s.round)).repoSpreadBp[rec.fund.tier],
+      auctionClass: classForTier(rec.fund.tier),
+      nonCompetitiveMax: AUCTION_RULES.nonCompetitiveMaxUsd,
+      drawdownLimit: activeDrawdownLimit(rec.fund.role),
+      solo: s.funds[fundId]?.entryId?.startsWith("solo:") ?? false,
     },
     market: marketView(room),
     inputs: thisRound
       ? {
           memberForecast: s.memberForecasts[playerId] ?? null,
           teamForecasts,
-          teamMedian: teamForecasts.length ? { lower: median(teamForecasts.map((f) => f.lower)), upper: median(teamForecasts.map((f) => f.upper)) } : null,
+          teamMedian: teamForecasts.length ? { lower: median(teamForecasts.map((f) => f.lower))!, upper: median(teamForecasts.map((f) => f.upper))! } : null,
           fundForecast: open.forecasts[fundId] ?? null,
           bid: open.auction?.bids[fundId] ?? null,
           assignment: open.auction?.assignments[fundId] ?? null,
@@ -217,7 +304,7 @@ export function playerView(room: Room, playerId: string, standings: Standing[] |
       thisRound && cleared && AFTER_CLEARING.has(s.phase)
         ? (() => {
             const a = s.monitor.auctions.find((x) => x.round === open.round);
-            return { stopOut: cleared.stopOut, whenIssued: a?.whenIssued ?? null, bidToCover: a?.bidToCover ?? null, tailBp: a?.tailBp ?? null, fundAward: award };
+            return { stopOut: cleared.stopOut, whenIssued: a?.whenIssued ?? null, bidToCover: a?.bidToCover ?? null, tailBp: a?.tailBp ?? null, fundAward: award, myAward: myAssignment };
           })()
         : null,
     lastResult:
@@ -230,6 +317,12 @@ export function playerView(room: Room, playerId: string, standings: Standing[] |
             penalties: lastMine.penalties,
             penaltyPoints: lastMine.penaltyPoints,
             forecastIntervalScore: lastMine.forecastIntervalScore,
+            benchmarkReturn: lastDetail?.benchmarkReturn ?? null,
+            margin: lastDetail?.margin ?? null,
+            bank: lastDetail?.bank ?? null,
+            me: lastDetail?.members[playerId] ?? null,
+            fundAward: last.auction?.awards[fundId] ?? 0,
+            stopOut: last.auction?.stopOut ?? null,
             market: roundSummary(last, false),
           }
         : null,
@@ -268,7 +361,11 @@ function board(standings: Standing[] | null) {
   const width = (hi - lo) / bins || 1;
   const histogram = Array.from({ length: bins }, (_, i) => ({ from: lo + i * width, to: lo + (i + 1) * width, funds: 0 }));
   for (const t of totals) histogram[Math.min(bins - 1, Math.floor((t - lo) / width))]!.funds += 1;
-  return { top: standings.slice(0, 20).map(({ fundId: _id, ...rest }) => rest), funds: standings.length, histogram };
+  return {
+    top: standings.slice(0, 20).map(({ fundId: _id, eligible: _e, percentile: _p, ...rest }) => rest),
+    funds: standings.length,
+    histogram,
+  };
 }
 
 export function hostView(room: Room, standings: Standing[] | null, now: number) {
@@ -280,9 +377,14 @@ export function hostView(room: Room, standings: Standing[] | null, now: number) 
     counts: counts(room),
     market: (() => {
       const m = marketView(room);
-      return m ? { round: m.round, tenYear: m.curve["10y"], vix: m.vix, briefing: m.briefing, auction: m.auction } : null;
+      return m ? { round: m.round, curve: m.curve, vix: m.vix, stress: m.stress, tradingDays: m.tradingDays, briefing: m.briefing, auction: m.auction } : null;
     })(),
-    lastRound: s.phase === "debrief" || s.phase === "final" ? roundSummary(s.rounds[s.rounds.length - 1], s.phase === "final") : null,
+    auction: auctionResult(room),
+    announcement: s.announcement,
+    lastRound:
+      s.phase === "debrief" || s.phase === "final"
+        ? roundSummary(s.rounds[s.rounds.length - 1], s.phase === "final", room.plan().rounds[(s.rounds[s.rounds.length - 1]?.round ?? 1) - 1]?.debrief ?? null)
+        : null,
     leaderboard: showBoard ? board(standings) : null,
     final: s.phase === "final" ? { rounds: s.rounds.map((r) => roundSummary(r, true)) } : null,
   };
@@ -321,8 +423,19 @@ export function facilitatorView(room: Room, standings: Standing[] | null, now: n
       capital: Object.values(rec.sleeves).reduce((x, y) => x + y.capital, 0),
       deskHead: s.deskHeads[fundId] ?? null,
       submitted: !!(open && open.round === s.round && open.allocations[fundId]),
+      members: Object.keys(rec.sleeves).length,
+      submittedMembers: open && open.round === s.round ? Object.keys(open.allocations[fundId] ?? {}).length : 0,
+      connectedMembers: Object.keys(rec.sleeves).filter((id) => room.isConnected(id)).length,
+      relaunched: s.rounds.some((r) => (r.results[fundId]?.penalties.blowUps ?? 0) > 0),
+      openFlag: s.engine.flags.some((f, i) => !s.flagReviews[i] && f.subjects.includes(fundId)),
+      deviceRequest: Object.keys(rec.sleeves).some((id) => (s.players[id]?.pendingDevices.length ?? 0) > 0),
       positions: positions(fundId),
     })),
+    deviceRequests: Object.values(s.players).flatMap((p) =>
+      p.pendingDevices.map((deviceId) => ({ playerId: p.playerId, name: p.name, fundId: p.fundId, fundName: p.fundId ? (s.funds[p.fundId]?.name ?? p.fundId) : null, deviceId })),
+    ),
+    lastLockAt: s.lastLockAt,
+    awardsConfirmedAt: s.awardsConfirmedAt,
     auctionBook:
       open?.auction?.cleared && open.round === s.round
         ? Object.values(open.auction.bids).map((b) => ({ ...b, award: open.auction!.cleared!.awards[b.fundId] ?? 0 }))
@@ -333,3 +446,9 @@ export function facilitatorView(room: Room, standings: Standing[] | null, now: n
     standings: standings,
   };
 }
+
+/** The view types the web client renders. */
+export type PlayerView = NonNullable<ReturnType<typeof playerView>>;
+export type HostView = ReturnType<typeof hostView>;
+export type FacilitatorView = ReturnType<typeof facilitatorView>;
+export type BoardEntry = NonNullable<HostView["leaderboard"]>["top"][number];

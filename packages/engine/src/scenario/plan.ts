@@ -185,6 +185,8 @@ export interface RoundPlan {
   bankRunCertain?: boolean;
   /** Facilitator-written briefing. Rounds without one show the analyst panel only. */
   briefing?: string;
+  /** Facilitator-written debrief note for the shared monitor (what moved the market and why). */
+  debrief?: string;
   /** This round's trading-cost overrides. */
   costs?: DeepPartial<EngineParams>;
 }
@@ -304,7 +306,8 @@ export function plannedRoundOpening(
 
 type Bound = readonly [path: string, min: number, max: number];
 
-const BOUNDS: readonly Bound[] = [
+/** Every parameter a plan may set, with its allowed range; values outside are errors. */
+export const PARAM_BOUNDS: readonly Bound[] = [
   ["costs.etaBp", 0, 40],
   ["costs.liquidityUsd", 2e8, 5e10],
   ["costs.forcedSaleMultiple", 1, 5],
@@ -371,7 +374,7 @@ export function validatePlan(plan: SessionPlan, ctx: PlanContext): PlanCheck {
   if (!(plan.preset in PRESETS)) errors.push(`unknown preset ${plan.preset}`);
   const p = resolvePlan(plan.preset in PRESETS ? plan : { ...plan, preset: "standard" }).params;
 
-  for (const [path, min, max] of BOUNDS) {
+  for (const [path, min, max] of PARAM_BOUNDS) {
     const v = at(p, path);
     if (typeof v !== "number" || !Number.isFinite(v) || v < min || v > max) errors.push(`${path} must be between ${min} and ${max}`);
   }
